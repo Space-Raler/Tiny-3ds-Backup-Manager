@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::{
+    config::message::ConfigMessage, ui::pages::Page,
+};
+use std::{ffi::OsString, path::PathBuf, sync::Arc};
+use backup_core::{
+    cfw::{Method, Model, SystemVersion},
+    config::Config,
+    drive_info::DriveInfoState,
+    gamebrew::{Details, Entry},
+};
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Config(ConfigMessage),
+
+    NoOp,
+    NavigateTo(Page),
+    PickMountPoint,
+    MountPointPicked(PathBuf),
+    RefreshGames,
+    CloseNotification(usize),
+    GotConfig(Config),
+    GotDrive(DriveInfoState),
+    Open(OsString),
+    UseCfwMethod(Method),
+    InstallCfwFiles(Method, Model, SystemVersion),
+    InstallFinalizeFiles,
+    RunMset9,
+    /// (finalize walkthrough, page or closed)
+    CfwStep(bool, Option<usize>),
+    SetVersionPart(usize, String),
+    PickGameFiles,
+    AddGameFiles(Vec<PathBuf>),
+    ConvertGameFile(PathBuf),
+    GameProgress(String),
+    GotTitleNames(Result<std::collections::HashMap<String, String>, String>),
+    GameFilesDone(Vec<Result<String, String>>),
+    CfwFilesDone(Result<String, String>),
+    PickThemeFiles,
+    LoadThemes(usize),
+    GotThemes(u64, Result<backup_core::themes::Page, String>),
+    GotThemePreview(String, PathBuf),
+    SearchThemes(String),
+    SortThemes(backup_core::themes::Sort),
+    InstallTheme(backup_core::themes::Theme),
+    ThemeInstalled(Result<String, String>),
+    ToggleInstalledThemes,
+    SetUpCustomInstall,
+    CustomInstallSetUp(Result<String, String>),
+    OpenCustomInstallFolder,
+    ToggleDirectInstall(bool),
+    AddThemeFiles(Vec<PathBuf>),
+    ThemesAdded(Vec<Result<String, String>>),
+    RefreshGamebrew,
+    GotGamebrew(Result<Arc<[Entry]>, String>),
+    SearchGamebrew(String),
+    GamebrewPage(usize),
+    GotGamebrewDetails(String, Details),
+    InstallGamebrew(Entry),
+    GamebrewInstalled(Result<String, String>),
+    FileDropped(PathBuf),
+}

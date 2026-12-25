@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::{
+    message::Message,
+    notifications::notification::{Notification, NotificationLevel},
+    state::AppState,
+    ui::components::my_card::my_card,
+};
+use iced::{
+    Alignment, Element, Theme, border,
+    widget::{Column, button, row, text},
+};
+use lucide_icons::iced::{icon_check, icon_info, icon_x};
+
+fn item((i, notification): (usize, &Notification)) -> Element<'_, Message> {
+    let icon = match notification.level() {
+        NotificationLevel::Info => icon_info().style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().primary),
+        }),
+        NotificationLevel::Error => icon_x().style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().danger),
+        }),
+        NotificationLevel::Success => icon_check().style(|theme: &Theme| text::Style {
+            color: Some(theme.palette().success),
+        }),
+    };
+
+    my_card(
+        row![
+            icon,
+            text(notification.label()),
+            button(icon_x().center())
+                .on_press(Message::CloseNotification(i))
+                .padding(0)
+                .width(22)
+                .height(22)
+                .style(|theme, status| button::Style {
+                    border: border::rounded(11),
+                    ..button::subtle(theme, status)
+                })
+        ]
+        .align_y(Alignment::Center)
+        .spacing(10),
+    )
+    .into()
+}
+
+pub fn notifications(state: &AppState) -> Element<'_, Message> {
+    state
+        .notifications
+        .iter()
+        .enumerate()
+        .map(item)
+        .collect::<Column<'_, Message>>()
+        .padding(10)
+        .spacing(10)
+        .align_x(Alignment::End)
+        .into()
+}

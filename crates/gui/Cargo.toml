@@ -1,0 +1,68 @@
+[package]
+name = "Tiny3DSBackupManager"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[package.metadata.winresource]
+OriginalFilename = "Tiny3DSBackupManager.exe"
+LegalCopyright = "Copyright © 2026 Manuel Quarneti. Licensed under GPL-3.0-only."
+
+[dependencies]
+backup-core = { path = "../core" }
+strum = { workspace = true }
+iced = { version = "0.14", default-features = false, features = [
+  "crisp",
+  "linux-theme-detection",
+  "tiny-skia",
+  "wayland",
+  "wgpu-bare",
+  "x11",
+  "smol",
+  "image-without-codecs",
+  "advanced",
+] }
+iced_aw = { version = "0.14", default-features = false, features = ["spinner"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+lucide-icons = { version = "1", features = ["iced"] }
+smol = "2"
+open = "5"
+rfd = "0.18"
+
+[target.'cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
+mundy = { version = "0.2", default-features = false, features = [
+  "accent-color",
+  "color-scheme",
+] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wgpu = { version = "27.0", default-features = false, features = [
+  "std",
+  "parking_lot",
+  "dx12",
+] }
+winsafe = { version = "0.0.29", features = ["dwm", "advapi"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "27.0", default-features = false, features = [
+  "std",
+  "parking_lot",
+  "vulkan",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "27.0", default-features = false, features = [
+  "std",
+  "parking_lot",
+  "metal",
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[lints]
+workspace = true

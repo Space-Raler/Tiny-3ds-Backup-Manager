@@ -1,0 +1,265 @@
+// SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::{
+    config::{message::ConfigMessage, update::update_config},
+    message::Message,
+    notifications::notification::Notification,
+    state::{AppState, GamebrewList},
+    ui::{dialogs, pages::Page},
+};
+use iced::Task;
+
+impl AppState {
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Config(message) => {
+                if let ConfigMessage::Written(Err(e)) = &message {
+                    self.notifications.push(Notification::error(e));
+                }
+
+                update_config(&mut self.config, message).map(Message::Config)
+            }
+            Message::NoOp => Task::none(),
+            Message::NavigateTo(page) => self.navigate_to_task(page),
+            Message::PickMountPoint => {
+                dialogs::init_file_dialog_task().then(dialogs::make_pick_mount_point_dialog_task)
+            }
+            Message::MountPointPicked(path) => {
+                // the list belongs to the previous card
+                self.themes.installed = None;
+                Task::batch([
+                    update_config(&mut self.config, ConfigMessage::SetMountPoint(path))
+                        .map(Message::Config),
+                    self.refresh_games_task(),
+                ])
+            }
+            Message::CloseNotification(idx) => {
+                self.notifications.close(idx);
+                Task::none()
+            }
+            Message::RefreshGames => self.refresh_games_task(),
+            Message::GotConfig(config) => {
+                self.config = config;
+                self.cfw.version = backup_core::cfw::version_parts(self.config.console_version());
+                self.refresh_games_task()
+            }
+            Message::GotDrive(drive) => {
+                self.drive = drive;
+                Task::none()
+            }
+            Message::Open(url) => {
+                if let Err(e) = open::that(url) {
+                    self.notifications.push(Notification::error(e));
+                }
+
+                Task::none()
+            }
+            Message::UseCfwMethod(method) => {
+                self.cfw.method = Some(method);
+                self.cfw.step = None;
+                Task::none()
+            }
+            Message::SetVersionPart(part, value) => {
+                self.cfw.version[part] = Some(value);
+                self.cfw.step = None;
+                let text = backup_core::cfw::version_text(&self.cfw.version);
+                update_config(&mut self.config, ConfigMessage::SetConsoleVersion(text))
+                    .map(Message::Config)
+            }
+            Message::CfwStep(finalize, step) => {
+                if finalize {
+                    self.cfw.finalize_step = step;
+                } else {
+                    self.cfw.step = step;
+                }
+                Task::none()
+            }
+            Message::InstallCfwFiles(method, model, version) => {
+                self.cfw.downloading_finalize = false;
+                self.cfw.step = None;
+                self.install_cfw_task(Some((method, model, version)))
+            }
+            Message::RunMset9 => {
+                if let Err(e) = self.run_mset9() {
+                    self.notifications.push(Notification::error(e));
+                }
+                Task::none()
+            }
+            Message::InstallFinalizeFiles => {
+                self.cfw.downloading_finalize = true;
+                self.cfw.finalize_step = None;
+                self.install_cfw_task(None)
+            }
+            Message::CfwFilesDone(res) => {
+                self.cfw.busy = false;
+                if res.is_ok() {
+                    if self.cfw.downloading_finalize {
+                        self.cfw.finalize_step = Some(0);
+                    } else {
+                        self.cfw.step = Some(0);
+                    }
+                }
+                self.notifications.push(match res {
+                    Ok(msg) => Notification::success(msg),
+                    Err(e) => Notification::error(e),
+                });
+                self.refresh_sd_report();
+                self.get_drive_info_task()
+            }
+            Message::PickThemeFiles => {
+                dialogs::init_file_dialog_task().then(dialogs::make_pick_themes_dialog_task)
+            }
+            Message::AddThemeFiles(paths) => self.add_themes_task(paths),
+            Message::LoadThemes(page) => self.load_themes_task(page),
+            Message::GotThemes(request, res) => {
+                if request != self.themes.request {
+                    return Task::none();
+                }
+                self.themes.loading = false;
+                match res {
+                    Ok(page) => {
+                        self.themes.page = page;
+                        self.themes.loaded = true;
+                        self.theme_previews_task()
+                    }
+                    Err(e) => {
+                        self.themes.error = Some(e);
+                        Task::none()
+                    }
+                }
+            }
+            Message::GotThemePreview(id, path) => {
+                self.themes.previews.insert(id, path);
+                Task::none()
+            }
+            Message::SearchThemes(term) => {
+                self.themes.search = term;
+                Task::none()
+            }
+            Message::SortThemes(sort) => {
+                self.themes.sort = sort;
+                self.load_themes_task(1)
+            }
+            Message::InstallTheme(theme) => self.install_theme_task(theme),
+            Message::ThemeInstalled(res) => {
+                self.themes.installing = false;
+                self.refresh_installed_themes();
+                self.notifications.push(match res {
+                    Ok(name) => Notification::success(format!("Added {name} to /Themes")),
+                    Err(e) => Notification::error(e),
+                });
+                self.get_drive_info_task()
+            }
+            Message::ToggleInstalledThemes => {
+                if self.themes.installed.take().is_none() {
+                    self.show_installed_themes();
+                }
+                Task::none()
+            }
+            Message::SetUpCustomInstall => self.set_up_custom_install_task(),
+            Message::CustomInstallSetUp(res) => {
+                self.custom_install.setting_up = false;
+                self.refresh_custom_install();
+                self.notifications.push(match res {
+                    Ok(msg) => Notification::success(msg),
+                    Err(e) => Notification::error(e),
+                });
+                Task::none()
+            }
+            Message::OpenCustomInstallFolder => {
+                match backup_core::custom_install::create_folder(self.data_dir) {
+                    Ok(dir) => Task::done(Message::Open(dir.into_os_string())),
+                    Err(e) => {
+                        self.notifications
+                            .push(Notification::error(format!("{e:#}")));
+                        Task::none()
+                    }
+                }
+            }
+            Message::ToggleDirectInstall(on) => {
+                self.config.set_direct_cia_install(on);
+                update_config(&mut self.config, ConfigMessage::Write).map(Message::Config)
+            }
+            Message::ThemesAdded(results) => {
+                self.refresh_installed_themes();
+                for res in results {
+                    self.notifications.push(match res {
+                        Ok(name) => Notification::success(format!("Added {name} to /Themes")),
+                        Err(e) => Notification::error(e),
+                    });
+                }
+                self.get_drive_info_task()
+            }
+            Message::RefreshGamebrew => self.load_gamebrew_task(true),
+            Message::GotGamebrew(res) => {
+                self.gamebrew.list = match res {
+                    Ok(entries) => GamebrewList::Loaded(entries),
+                    Err(e) => GamebrewList::Errored(e),
+                };
+                self.gamebrew_details_task()
+            }
+            Message::SearchGamebrew(term) => {
+                self.gamebrew.search = term.to_lowercase();
+                self.gamebrew.page = 0;
+                self.gamebrew_details_task()
+            }
+            Message::GamebrewPage(page) => {
+                self.gamebrew.page = page;
+                self.gamebrew_details_task()
+            }
+            Message::GotGamebrewDetails(slug, details) => {
+                self.gamebrew.details.insert(slug, details);
+                Task::none()
+            }
+            Message::InstallGamebrew(entry) => self.install_gamebrew_task(entry),
+            Message::GamebrewInstalled(res) => {
+                self.gamebrew.installing = false;
+                self.games_progress = None;
+                self.games_busy = false;
+                self.notifications.push(match res {
+                    Ok(msg) => Notification::success(msg),
+                    Err(e) => Notification::error(e),
+                });
+                self.refresh_games_task()
+            }
+            Message::FileDropped(path) if self.current_page == Page::Games => {
+                self.add_games_task(vec![path])
+            }
+            Message::FileDropped(path) if self.current_page == Page::Themes => {
+                self.add_themes_task(vec![path])
+            }
+            Message::FileDropped(_) => Task::none(),
+            Message::PickGameFiles => {
+                dialogs::init_file_dialog_task().then(dialogs::make_pick_3ds_games_dialog_task)
+            }
+            Message::AddGameFiles(paths) => self.add_games_task(paths),
+            Message::ConvertGameFile(path) => self.convert_game_task(path),
+            Message::GotTitleNames(res) => {
+                match res {
+                    Ok(names) => {
+                        self.title_names.extend(names);
+                        backup_core::games3ds::apply_names(&mut self.games3ds, &self.title_names);
+                    }
+                    Err(e) => self.notifications.push(Notification::error(e)),
+                }
+                Task::none()
+            }
+            Message::GameProgress(text) => {
+                self.games_progress = Some(text);
+                Task::none()
+            }
+            Message::GameFilesDone(results) => {
+                self.games_busy = false;
+                self.games_progress = None;
+                for res in results {
+                    self.notifications.push(match res {
+                        Ok(msg) => Notification::success(msg),
+                        Err(e) => Notification::error(e),
+                    });
+                }
+                self.refresh_games_task()
+            }
+        }
+    }
+}

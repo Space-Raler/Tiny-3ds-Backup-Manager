@@ -1,0 +1,29 @@
+[package]
+name = "backup-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+strum = { workspace = true }
+strum_macros = { workspace = true }
+fs4 = { version = "1", default-features = false }
+tempfile = "3"
+minreq = { version = "3", features = ["https-native-tls"] } # uses system tls
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+size = { version = "0.6", features = ["serde"] }
+zip = { version = "9", default-features = false, features = [
+  "deflate-flate2-zlib-rs",
+] }
+directories = "6"
+scraper = { version = "0.24", default-features = false }
+sevenz-rust2 = { version = "0.20", default-features = false }
+
+[lints]
+workspace = true

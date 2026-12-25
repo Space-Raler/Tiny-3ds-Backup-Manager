@@ -1,0 +1,156 @@
+// SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::{
+    message::Message,
+    notifications::notification_list::NotificationList,
+    ui::{pages::Page, theme},
+};
+use iced::{Subscription, Task, Theme};
+use std::{collections::HashMap, path::Path, sync::Arc};
+use backup_core::{
+    cfw::{Method, SdReport},
+    config::{Config, contents::ThemePreference},
+    drive_info::DriveInfoState,
+    gamebrew::{Details, Entry},
+};
+
+#[derive(Default)]
+pub struct CfwState {
+    pub report: Option<SdReport>,
+    /// Set when the user prefers an alternative to the guide's first pick
+    pub method: Option<Method>,
+    pub busy: bool,
+    /// Selected values of the version dropdowns
+    pub version: [Option<String>; 6],
+    /// Current page of the install walkthrough, when it is open
+    pub step: Option<usize>,
+    pub finalize_step: Option<usize>,
+    /// Which walkthrough to open when the running download succeeds
+    pub downloading_finalize: bool,
+}
+
+#[derive(Default)]
+pub enum GamebrewList {
+    #[default]
+    NotLoaded,
+    Loading,
+    Loaded(Arc<[Entry]>),
+    Errored(String),
+}
+
+#[derive(Default)]
+pub struct GamebrewState {
+    pub list: GamebrewList,
+    pub search: String,
+    pub page: usize,
+    /// by entry slug
+    pub details: HashMap<String, Details>,
+    pub installing: bool,
+    pub icons_task: Option<iced::task::Handle>,
+}
+
+pub const GAMEBREW_PAGE_SIZE: usize = 24;
+
+impl GamebrewState {
+    pub fn matching(&self) -> Vec<&Entry> {
+        let GamebrewList::Loaded(entries) = &self.list else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .filter(|e| e.matches_search(&self.search))
+            .collect()
+    }
+}
+
+#[derive(Default)]
+pub struct ThemesState {
+    pub page: backup_core::themes::Page,
+    /// preview images by theme id
+    pub previews: HashMap<String, std::path::PathBuf>,
+    pub search: String,
+    pub sort: backup_core::themes::Sort,
+    /// bumped on each request, so late answers are dropped
+    pub request: u64,
+    pub loading: bool,
+    pub loaded: bool,
+    pub error: Option<String>,
+    pub installing: bool,
+    /// Set while the installed themes are shown
+    pub installed: Option<Vec<String>>,
+    pub previews_task: Option<iced::task::Handle>,
+}
+
+#[derive(Default)]
+pub struct CustomInstallState {
+    pub status: backup_core::custom_install::Status,
+    pub setting_up: bool,
+}
+
+pub struct AppState {
+    pub config: Config,
+    pub data_dir: &'static Path,
+    pub notifications: NotificationList,
+    pub drive: DriveInfoState,
+    pub games3ds: Vec<backup_core::games3ds::Game3ds>,
+    pub games_busy: bool,
+    /// names of installed titles read with the console's keys, by title ID
+    pub title_names: HashMap<String, String>,
+    /// what is being copied and how far it is
+    pub games_progress: Option<String>,
+    pub current_page: Page,
+    pub cfw: CfwState,
+    pub gamebrew: GamebrewState,
+    pub themes: ThemesState,
+    pub custom_install: CustomInstallState,
+}
+
+impl AppState {
+    pub fn boot(data_dir: &'static Path) -> impl Fn() -> (Self, Task<Message>) {
+        move || {
+            let config = Config::load(data_dir);
+
+            let state = Self {
+                data_dir,
+                config,
+                notifications: NotificationList::new(data_dir),
+                drive: DriveInfoState::Loading,
+                games3ds: Vec::new(),
+                games_busy: false,
+                title_names: HashMap::new(),
+                games_progress: None,
+                current_page: Page::Games,
+                cfw: CfwState::default(),
+                gamebrew: GamebrewState::default(),
+                themes: ThemesState::default(),
+                custom_install: CustomInstallState {
+                    status: backup_core::custom_install::status(data_dir),
+                    setting_up: false,
+                },
+            };
+
+            let task = state.init_task();
+
+            (state, task)
+        }
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        iced::event::listen_with(|event, _status, _id| {
+            if let iced::Event::Window(iced::window::Event::FileDropped(path)) = event {
+                Some(Message::FileDropped(path))
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn theme(&self) -> Option<Theme> {
+        match self.config.theme_preference() {
+            ThemePreference::System => theme::system(),
+            ThemePreference::Light => Some(theme::light()),
+            ThemePreference::Dark => Some(theme::dark()),
+        }
+    }
+}
