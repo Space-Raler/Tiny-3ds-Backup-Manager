@@ -79,7 +79,9 @@ impl SystemVersion {
         let s = input.trim();
         let lower = s.to_ascii_lowercase();
         if lower.starts_with("(other)") {
-            bail!("Your version doesn't start with Ver., Sys. or Emu. Check the guide before going on.");
+            bail!(
+                "Your version doesn't start with Ver., Sys. or Emu. Check the guide before going on."
+            );
         }
         if ["sys", "emu"].iter().any(|p| lower.starts_with(p)) {
             bail!(
@@ -276,11 +278,11 @@ impl Method {
                 "In SafeB9SInstaller, enter the key combo shown, then press A to reboot. In the Luma3DS menu leave the defaults and press START.",
             ],
             Self::Mset9 => &[
-                "On this computer, copy MSET9-Linux.desktop from the SD card to your Desktop (Linux), then run MSET9. Or open a terminal on the SD card and run: python3 mset9.py",
+                "Press \"Run MSET9 script\" below. It opens mset9.py from the SD card in a terminal window (Python 3 is needed).",
                 "In the script pick your console and version, then choose 1 (create the hacked ID1). Your apps seeming to vanish is expected.",
                 "On the console, open Mii Maker (not Mii Plaza), wait for its welcome screen and exit.",
                 "System Settings > Data Management > Nintendo 3DS > Software > Reset. This wipes nothing. Power off.",
-                "SD card into the computer, run MSET9 again: it must say Ready. Choose 0 to close it.",
+                "SD card into the computer, run the MSET9 script again: it must say Ready. Choose 0 to close it.",
                 "Power on with System Settings highlighted. Open it > Data Management > Nintendo 3DS > Extra Data. Now press nothing and don't touch the screen.",
                 "With the console still ON, pull out the SD card. Run MSET9 and choose 3 (inject).",
                 "Put the SD card back without pressing anything. SafeB9SInstaller starts: enter the key combo (all seven steps green), press A, then START in the Luma3DS menu.",

@@ -8,5 +8,7 @@ pub mod data_dir;
 pub mod drive_info;
 pub mod gamebrew;
 pub mod games3ds;
+pub mod mset9;
 pub mod themes;
+pub mod tools;
 pub mod util;

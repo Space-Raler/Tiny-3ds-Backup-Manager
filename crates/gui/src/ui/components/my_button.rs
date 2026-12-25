@@ -56,14 +56,8 @@ impl<'a, T> MyButton<'a, T> {
 
     fn base(self) -> Button<'a, Message> {
         button(
-            container(
-                row![
-                    self.icon.map(Icon::widget),
-                    self.label.map(text)
-                ]
-                .spacing(5),
-            )
-            .center(Length::Shrink),
+            container(row![self.icon.map(Icon::widget), self.label.map(text)].spacing(5))
+                .center(Length::Shrink),
         )
         .style(self.kind.style())
     }

@@ -14,8 +14,8 @@ mod update;
 mod util;
 
 use crate::{state::AppState, ui::title::title};
-use lucide_icons::LUCIDE_FONT_BYTES;
 use backup_core::data_dir::get_data_dir;
+use lucide_icons::LUCIDE_FONT_BYTES;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 #[inline]
@@ -56,6 +56,11 @@ fn is_gpu_valid() -> bool {
 
 pub fn main() -> iced::Result {
     let data_dir = get_data_dir().expect("Unable to get data directory").leak();
+
+    // the portable .exe carries its converter tools inside
+    if let Err(e) = backup_core::tools::unpack(data_dir) {
+        eprintln!("Could not unpack the converter tools: {e}");
+    }
 
     if !is_gpu_valid() {
         unsafe {

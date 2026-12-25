@@ -6,14 +6,14 @@ use crate::{
     notifications::notification_list::NotificationList,
     ui::{pages::Page, theme},
 };
-use iced::{Subscription, Task, Theme};
-use std::{collections::HashMap, path::Path, sync::Arc};
 use backup_core::{
     cfw::{Method, SdReport},
     config::{Config, contents::ThemePreference},
     drive_info::DriveInfoState,
     gamebrew::{Details, Entry},
 };
+use iced::{Subscription, Task, Theme};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 #[derive(Default)]
 pub struct CfwState {
@@ -85,6 +85,7 @@ pub struct ThemesState {
 #[derive(Default)]
 pub struct CustomInstallState {
     pub status: backup_core::custom_install::Status,
+    pub finalizer: Option<backup_core::custom_install::FinalizeStatus>,
     pub setting_up: bool,
 }
 
@@ -95,6 +96,7 @@ pub struct AppState {
     pub drive: DriveInfoState,
     pub games3ds: Vec<backup_core::games3ds::Game3ds>,
     pub games_busy: bool,
+    pub sd_detection_pending: bool,
     /// names of installed titles read with the console's keys, by title ID
     pub title_names: HashMap<String, String>,
     /// what is being copied and how far it is
@@ -110,6 +112,10 @@ impl AppState {
     pub fn boot(data_dir: &'static Path) -> impl Fn() -> (Self, Task<Message>) {
         move || {
             let config = Config::load(data_dir);
+            let custom_install_status = backup_core::custom_install::status(data_dir);
+            let finalizer_status = config
+                .mount_point()
+                .map(backup_core::custom_install::finalize_status);
 
             let state = Self {
                 data_dir,
@@ -118,6 +124,7 @@ impl AppState {
                 drive: DriveInfoState::Loading,
                 games3ds: Vec::new(),
                 games_busy: false,
+                sd_detection_pending: false,
                 title_names: HashMap::new(),
                 games_progress: None,
                 current_page: Page::Games,
@@ -125,7 +132,8 @@ impl AppState {
                 gamebrew: GamebrewState::default(),
                 themes: ThemesState::default(),
                 custom_install: CustomInstallState {
-                    status: backup_core::custom_install::status(data_dir),
+                    status: custom_install_status,
+                    finalizer: finalizer_status,
                     setting_up: false,
                 },
             };
@@ -137,13 +145,21 @@ impl AppState {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        iced::event::listen_with(|event, _status, _id| {
+        let events = iced::event::listen_with(|event, _status, _id| {
             if let iced::Event::Window(iced::window::Event::FileDropped(path)) = event {
                 Some(Message::FileDropped(path))
             } else {
                 None
             }
-        })
+        });
+        if self.config.auto_detect_sd() {
+            Subscription::batch([
+                events,
+                iced::time::every(std::time::Duration::from_secs(3)).map(|_| Message::AutoDetectSd),
+            ])
+        } else {
+            events
+        }
     }
 
     pub fn theme(&self) -> Option<Theme> {

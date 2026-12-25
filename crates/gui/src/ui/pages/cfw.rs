@@ -9,14 +9,14 @@ use crate::{
         my_group::my_group,
     },
 };
-use iced::{
-    Alignment, Element, Length, padding,
-    widget::{column, row, pick_list, scrollable, text},
-};
-use lucide_icons::Icon;
 use backup_core::cfw::{
     CfwStatus, FINALIZE_STEPS, GUIDE_URL, Model, SdReport, SystemVersion, methods,
 };
+use iced::{
+    Alignment, Element, Length, padding,
+    widget::{column, pick_list, row, scrollable, text},
+};
+use lucide_icons::Icon;
 
 fn open(url: &str) -> Message {
     Message::Open(url.into())

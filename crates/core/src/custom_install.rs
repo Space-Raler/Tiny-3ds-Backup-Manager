@@ -6,18 +6,24 @@
 //! The user puts their own console's `boot9.bin` and `movable.sed` in the
 //! `custom-install` folder of the data directory.
 
+use crate::{
+    tools,
+    util::http::{get_bytes, timeout},
+};
 use anyhow::{Context, Result, bail};
 use std::{
     collections::HashMap,
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Command,
 };
+use tempfile::NamedTempFile;
 
 const PACKAGE: &str = "https://github.com/ihaveamac/custom-install/archive/4ef0fdaf55111fd84dffdf7c924135a99047a209.zip";
 const SAVE3DS_REPO: &str = "https://github.com/wwylele/save3ds";
 const SAVE3DS_COMMIT: &str = "4627a45ab239780951bed2331933facfdf7d5392";
+const FINALIZER_URL: &str = "https://github.com/ihaveamac/custom-install/releases/download/v2.1/custom-install-finalize.3dsx";
 
 const README: &str = "Put these two files from YOUR 3DS in this folder:
 
@@ -56,27 +62,12 @@ fn marker(dir: &Path) -> PathBuf {
     dir.join("venv/tool-ready")
 }
 
-/// Linux has no ready-made save3ds_fuse, the other systems get it with the package
+/// custom-install brings save3ds_fuse for Windows and macOS. On Linux it comes
+/// with our packages, or is built during setup.
 fn save3ds(dir: &Path) -> Option<PathBuf> {
-    let packaged = std::env::current_exe().ok().and_then(|exe| {
-        Some(
-            exe.parent()?
-                .parent()?
-                .join("lib/tiny3dsbackupmanager/save3ds_fuse"),
-        )
-    });
-    let on_path = std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
-        .map(|p| p.join("save3ds_fuse"));
-    [
-        dir.join("save3ds/bin/save3ds_fuse"),
-        dir.join("save3ds_fuse"),
-    ]
-    .into_iter()
-    .chain(packaged)
-    .chain(on_path)
-    .find(|p| p.is_file())
+    Some(dir.join("save3ds/bin/save3ds_fuse"))
+        .filter(|p| p.is_file())
+        .or_else(|| tools::find("save3ds_fuse"))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -84,6 +75,11 @@ pub struct Status {
     pub boot9: bool,
     pub movable: bool,
     pub tool: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FinalizeStatus {
+    pub finalizer_valid: bool,
 }
 
 impl Status {
@@ -106,6 +102,20 @@ pub fn status(data_dir: &Path) -> Status {
             && python(&dir).is_file()
             && (!cfg!(target_os = "linux") || save3ds(&dir).is_some()),
     }
+}
+
+/// Checks whether a valid custom-install finalizer is present on the SD card.
+/// The computer cannot confirm whether it has been run on the 3DS.
+pub fn finalize_status(sd: &Path) -> FinalizeStatus {
+    let finalizer = sd.join("3ds/custom-install-finalize.3dsx");
+    let finalizer_valid = fs::File::open(finalizer)
+        .and_then(|mut file| {
+            let mut magic = [0; 4];
+            file.read_exact(&mut magic)?;
+            Ok(file.metadata()?.len() >= 0x20 && magic == *b"3DSX")
+        })
+        .unwrap_or(false);
+    FinalizeStatus { finalizer_valid }
 }
 
 fn run(command: &mut Command, what: &str) -> Result<String> {
@@ -132,20 +142,20 @@ fn tail(log: &str) -> String {
 /// builds save3ds_fuse if none is found. Takes a few minutes.
 pub fn setup(data_dir: &Path) -> Result<String> {
     let dir = create_folder(data_dir)?;
-    let system_python = if cfg!(windows) { "py" } else { "python3" };
+    let system_python = tools::python().context(tools::NO_PYTHON)?;
     run(
-        Command::new(system_python)
+        tools::command(&system_python.path)
             .args(["-m", "venv", "--clear"])
             .arg(dir.join("venv")),
         "Creating the Python environment (on Linux install python3-venv)",
     )?;
     run(
-        Command::new(python(&dir)).args(["-m", "pip", "install", PACKAGE]),
+        tools::command(python(&dir)).args(["-m", "pip", "install", PACKAGE]),
         "Installing custom-install",
     )?;
     if cfg!(target_os = "linux") && save3ds(&dir).is_none() {
         run(
-            Command::new("cargo")
+            tools::command("cargo")
                 .args([
                     "install",
                     "--locked",
@@ -162,6 +172,37 @@ pub fn setup(data_dir: &Path) -> Result<String> {
     }
     fs::write(marker(&dir), PACKAGE)?;
     Ok("custom-install is set up".into())
+}
+
+/// Downloads the official custom-install finalizer to the selected SD card.
+pub fn install_finalize(sd: &Path) -> Result<String> {
+    let bytes = get_bytes(FINALIZER_URL, timeout::GENERIC_DOWNLOAD)
+        .context("Could not download custom-install-finalize.3dsx")?;
+    if bytes.len() < 0x20 || &bytes[..4] != b"3DSX" {
+        bail!("The downloaded custom-install finalizer is not a valid 3DSX file");
+    }
+
+    let homebrew = sd.join("3ds");
+    fs::create_dir_all(&homebrew)
+        .with_context(|| format!("Could not create {}", homebrew.display()))?;
+    let destination = homebrew.join("custom-install-finalize.3dsx");
+    let mut temporary = NamedTempFile::new_in(&homebrew).with_context(|| {
+        format!(
+            "Could not create a temporary file in {}",
+            homebrew.display()
+        )
+    })?;
+    temporary.write_all(&bytes)?;
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist(&destination)
+        .map_err(|error| error.error)
+        .with_context(|| format!("Could not install {}", destination.display()))?;
+
+    Ok(format!(
+        "Installed custom-install-finalize.3dsx to {}",
+        destination.display()
+    ))
 }
 
 /// Turns the tool's Python tracebacks into something readable
@@ -271,11 +312,11 @@ pub fn install(
         bail!("there is no \"Nintendo 3DS\" folder, put the SD card in your 3DS once first");
     }
     let dir = folder(data_dir);
-    let mut command = Command::new(python(&dir));
+    let mut command = tools::command(python(&dir));
     // keeps modules next to the current directory from being imported
     command
         .current_dir(&dir)
-        .args(["-I", "-u", "-m", "custominstall"]); // -u: percentages arrive while it works
+        .args(["-I", "-X", "utf8", "-u", "-m", "custominstall"]); // -u: percentages arrive while it works
     command.arg("--boot9").arg(dir.join("boot9.bin"));
     command.arg("--movable").arg(dir.join("movable.sed"));
     if dir.join("seeddb.bin").is_file() {
@@ -306,7 +347,7 @@ pub fn title_names(data_dir: &Path, sd: &Path) -> Result<HashMap<String, String>
         return Ok(HashMap::new());
     }
     let dir = folder(data_dir);
-    let mut command = Command::new(python(&dir));
+    let mut command = tools::command(python(&dir));
     command
         .current_dir(&dir)
         // titles can have any characters in their names

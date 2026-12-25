@@ -1,16 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{
-    config::message::ConfigMessage, ui::pages::Page,
-};
-use std::{ffi::OsString, path::PathBuf, sync::Arc};
+use crate::{config::message::ConfigMessage, ui::pages::Page};
 use backup_core::{
     cfw::{Method, Model, SystemVersion},
     config::Config,
     drive_info::DriveInfoState,
     gamebrew::{Details, Entry},
 };
+use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -20,6 +18,9 @@ pub enum Message {
     NavigateTo(Page),
     PickMountPoint,
     MountPointPicked(PathBuf),
+    AutoDetectSd,
+    DetectedSdCards(Vec<backup_core::drive_info::DetectedSd>),
+    CheckCustomInstall,
     RefreshGames,
     CloseNotification(usize),
     GotConfig(Config),

@@ -8,12 +8,12 @@ use crate::{
         pages::{errored::errored, loading::loading},
     },
 };
+use backup_core::gamebrew::{Entry, LIST_URL};
 use iced::{
     Alignment, Element, Length, padding,
     widget::{Column, column, container, image, row, scrollable, space, text},
 };
 use lucide_icons::Icon;
-use backup_core::gamebrew::{Entry, LIST_URL};
 
 fn entry_row<'a>(state: &'a AppState, entry: &'a Entry) -> Element<'a, Message> {
     let details = state.gamebrew.details.get(&entry.slug());

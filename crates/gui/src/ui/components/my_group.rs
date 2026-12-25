@@ -3,7 +3,7 @@
 
 use crate::ui::components::my_card::my_card;
 use iced::{
-    Element,
+    Element, Length,
     widget::{column, row, rule},
 };
 use lucide_icons::Icon;
@@ -12,6 +12,7 @@ pub struct MyGroup<'a, Msg> {
     pub title: &'a str,
     pub icon: Option<Icon>,
     pub content: Element<'a, Msg>,
+    pub trailing: Option<Element<'a, Msg>>,
 }
 
 impl<'a, Msg> MyGroup<'a, Msg> {
@@ -20,11 +21,17 @@ impl<'a, Msg> MyGroup<'a, Msg> {
             title,
             icon: None,
             content: content.into(),
+            trailing: None,
         }
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn trailing(mut self, trailing: impl Into<Element<'a, Msg>>) -> Self {
+        self.trailing = Some(trailing.into());
         self
     }
 }
@@ -38,7 +45,8 @@ where
             column![
                 row![
                     group.icon.map(|icon| icon.widget()),
-                    group.title,
+                    iced::widget::text(group.title).width(Length::Fill),
+                    group.trailing,
                 ]
                 .spacing(5),
                 rule::horizontal(1),

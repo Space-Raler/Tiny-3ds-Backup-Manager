@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::config::message::ConfigMessage;
+use backup_core::{cfw::SystemVersion, config::Config};
 use iced::Task;
 use smol::unblock;
-use backup_core::{cfw::SystemVersion, config::Config};
 
 fn write(config: &Config) -> Task<ConfigMessage> {
     let config = config.clone();
@@ -17,16 +17,29 @@ fn write(config: &Config) -> Task<ConfigMessage> {
 
 pub fn update_config(config: &mut Config, message: ConfigMessage) -> Task<ConfigMessage> {
     match message {
-        ConfigMessage::SetMountPoint(path) => {
+        ConfigMessage::SetMountPoint(path, identity) => {
             config.set_mount_point(path);
+            config.set_remembered_sd_identity(identity);
+            write(config)
+        }
+        ConfigMessage::ClearMountPoint => {
+            config.clear_mount_point();
+            write(config)
+        }
+        ConfigMessage::SetAutoDetectSd(on) => {
+            config.set_auto_detect_sd(on);
             write(config)
         }
         ConfigMessage::SetThemePreference(pref) => {
             config.set_theme_preference(pref);
             write(config)
         }
-        ConfigMessage::SetConvertTo3ds(to_3ds) => {
-            config.set_convert_to_3ds(to_3ds);
+        ConfigMessage::SetConversionFormat(format) => {
+            config.set_conversion_format(format);
+            write(config)
+        }
+        ConfigMessage::SetAutoConvert(on) => {
+            config.set_auto_convert(on);
             write(config)
         }
         ConfigMessage::SetConsoleModel(model) => {

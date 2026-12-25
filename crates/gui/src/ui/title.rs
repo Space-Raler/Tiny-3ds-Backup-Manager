@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::{state::AppState, ui::pages::Page};
-use std::fmt::Write;
 use backup_core::drive_info::DriveInfoState;
+use std::fmt::Write;
 
 pub fn title(state: &AppState) -> String {
     let mut s = String::with_capacity(128);

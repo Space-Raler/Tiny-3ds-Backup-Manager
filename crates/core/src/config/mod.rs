@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::cfw::Model;
-use crate::config::contents::{ConfigContents, ThemePreference};
+use crate::config::contents::{ConfigContents, ConversionFormat, ThemePreference};
 use anyhow::Result;
 use std::{
     fs,
@@ -57,6 +57,26 @@ impl Config {
         self.contents.mount_point = Some(mount_point.into());
     }
 
+    pub fn clear_mount_point(&mut self) {
+        self.contents.mount_point = None;
+    }
+
+    pub fn auto_detect_sd(&self) -> bool {
+        self.contents.auto_detect_sd
+    }
+
+    pub fn set_auto_detect_sd(&mut self, value: bool) {
+        self.contents.auto_detect_sd = value;
+    }
+
+    pub fn remembered_sd_identity(&self) -> Option<&str> {
+        self.contents.remembered_sd_identity.as_deref()
+    }
+
+    pub fn set_remembered_sd_identity(&mut self, identity: Option<String>) {
+        self.contents.remembered_sd_identity = identity;
+    }
+
     pub fn theme_preference(&self) -> ThemePreference {
         self.contents.theme_preference
     }
@@ -71,6 +91,30 @@ impl Config {
 
     pub fn set_convert_to_3ds(&mut self, value: bool) {
         self.contents.convert_to_3ds = value;
+        self.contents.convert_to_cci = false;
+    }
+
+    pub fn conversion_format(&self) -> ConversionFormat {
+        if self.contents.convert_to_cci {
+            ConversionFormat::Cci
+        } else if self.contents.convert_to_3ds {
+            ConversionFormat::ThreeDs
+        } else {
+            ConversionFormat::Cia
+        }
+    }
+
+    pub fn set_conversion_format(&mut self, value: ConversionFormat) {
+        self.contents.convert_to_3ds = value == ConversionFormat::ThreeDs;
+        self.contents.convert_to_cci = value == ConversionFormat::Cci;
+    }
+
+    pub fn auto_convert(&self) -> bool {
+        self.contents.auto_convert
+    }
+
+    pub fn set_auto_convert(&mut self, value: bool) {
+        self.contents.auto_convert = value;
     }
 
     pub fn direct_cia_install(&self) -> bool {

@@ -196,7 +196,10 @@ pub fn installed(sd: &Path) -> Vec<String> {
                 None
             } else if path.join("body_LZ.bin").is_file() {
                 Some(name)
-            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+            } else if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+            {
                 Some(path.file_stem()?.to_string_lossy().into_owned())
             } else {
                 None

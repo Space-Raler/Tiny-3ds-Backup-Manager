@@ -7,9 +7,7 @@ use crate::{
     state::AppState,
     ui::{
         components::{notifications::notifications, sidebar::sidebar},
-        pages::{
-            Page, about::about, cfw::cfw, gamebrew::gamebrew, games::games,
-        },
+        pages::{Page, about::about, cfw::cfw, gamebrew::gamebrew, games::games},
     },
 };
 use iced::{
@@ -23,7 +21,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             sidebar(state),
             container(match state.current_page {
                 Page::Games => games(state),
-                Page::Settings => settings(&state.config).map(Message::Config),
+                Page::Settings => settings(state),
                 Page::About => about(state),
                 Page::Cfw => cfw(state),
                 Page::Gamebrew => gamebrew(state),
@@ -36,13 +34,11 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
                 ..container::bordered_box(theme)
             })
         ],
-        state.notifications.has_notifications().then(
-            || {
-                container(notifications(state))
-                    .align_right(Length::Fill)
-                    .align_bottom(Length::Fill)
-            }
-        )
+        state.notifications.has_notifications().then(|| {
+            container(notifications(state))
+                .align_right(Length::Fill)
+                .align_bottom(Length::Fill)
+        })
     ];
 
     // fill title bar

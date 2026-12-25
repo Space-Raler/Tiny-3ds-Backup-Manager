@@ -14,11 +14,17 @@ impl AppState {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Config(message) => {
+                let run_sd_detection = matches!(message, ConfigMessage::SetAutoDetectSd(true));
                 if let ConfigMessage::Written(Err(e)) = &message {
                     self.notifications.push(Notification::error(e));
                 }
 
-                update_config(&mut self.config, message).map(Message::Config)
+                let write = update_config(&mut self.config, message).map(Message::Config);
+                if run_sd_detection {
+                    Task::batch([write, self.auto_detect_sd_task()])
+                } else {
+                    write
+                }
             }
             Message::NoOp => Task::none(),
             Message::NavigateTo(page) => self.navigate_to_task(page),
@@ -26,13 +32,34 @@ impl AppState {
                 dialogs::init_file_dialog_task().then(dialogs::make_pick_mount_point_dialog_task)
             }
             Message::MountPointPicked(path) => {
+                if self.games_busy
+                    || self.cfw.busy
+                    || self.themes.installing
+                    || self.custom_install.setting_up
+                {
+                    self.notifications.push(Notification::info(
+                        "Wait for the current SD-card operation to finish before switching cards",
+                    ));
+                    return Task::none();
+                }
                 // the list belongs to the previous card
                 self.themes.installed = None;
+                self.title_names.clear();
+                let identity = backup_core::drive_info::sd_identity(&path);
                 Task::batch([
-                    update_config(&mut self.config, ConfigMessage::SetMountPoint(path))
-                        .map(Message::Config),
+                    update_config(
+                        &mut self.config,
+                        ConfigMessage::SetMountPoint(path, identity),
+                    )
+                    .map(Message::Config),
                     self.refresh_games_task(),
                 ])
+            }
+            Message::AutoDetectSd => self.auto_detect_sd_task(),
+            Message::DetectedSdCards(cards) => self.detected_sd_cards_task(cards),
+            Message::CheckCustomInstall => {
+                self.refresh_custom_install();
+                Task::none()
             }
             Message::CloseNotification(idx) => {
                 self.notifications.close(idx);

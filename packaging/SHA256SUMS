@@ -1,0 +1,11 @@
+# SHA-256 of the pinned downloads used by these scripts
+50159d7803486c52c2fe9b7719b2cfb8993c9768e7f22c7e50554cbbd41d9544  rom-converto-cli-windows-x64.exe
+f451f42cf2b9e55c36105c66a1ec25033331d08846cbc108429898da72d181c5  rom-converto-cli-macos-x64
+9638b25d5fde149f6ae1b50a3445e0d6c74b49c7b7418c515cb5ccc609d2dd5a  rom-converto-cli-macos-arm64
+8d8e5a4ba3975d0938cd03019863f44d508d553509e8c4760dbea94b7f4290e6  rom-converto-cli-linux-x64
+382eb526b0e08e0f723b3f387b65eee17cd0b5461bed2d7a77d314158287b430  rom-converto-cli-linux-arm64
+88df4455e60556374e202d507f54ee03fac7493ec9554ab853157524b6d69db0  makerom-v0.19.0-win_x86_64.zip
+a52563e5549cd2dd84e9b8d1cb0d1fdf15ea9bd0f6241e2e178fe4e4bf3a9277  makerom-v0.19.0-macos_x86_64.zip
+ea222647bf362d1aa0d8b7570dc65e7968ce6b3d7b103e9cc815a99698d930e0  makerom-v0.19.0-macos_arm64.zip
+ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage
+f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  appimagetool-aarch64.AppImage

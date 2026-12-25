@@ -11,12 +11,12 @@ use crate::{
         pages::loading::loading,
     },
 };
+use backup_core::themes::{SITE, Sort, Theme};
 use iced::{
     Alignment, Element, Length, padding,
     widget::{Column, column, container, image, row, scrollable, space, text, text_input},
 };
 use lucide_icons::Icon;
-use backup_core::themes::{SITE, Sort, Theme};
 
 fn theme_row<'a>(state: &'a AppState, theme: &'a Theme) -> Element<'a, Message> {
     let preview: Element<'_, Message> = match state.themes.previews.get(&theme.id) {
@@ -84,11 +84,13 @@ pub fn themes_page(state: &AppState) -> Element<'_, Message> {
         add
     };
 
-    let installed = my_button().label("Installed").kind(if themes.installed.is_some() {
-        MyButtonKind::Primary
-    } else {
-        MyButtonKind::Secondary
-    });
+    let installed = my_button()
+        .label("Installed")
+        .kind(if themes.installed.is_some() {
+            MyButtonKind::Primary
+        } else {
+            MyButtonKind::Secondary
+        });
     let installed = if state.config.mount_point().is_some() {
         installed.on_press(Message::ToggleInstalledThemes)
     } else {

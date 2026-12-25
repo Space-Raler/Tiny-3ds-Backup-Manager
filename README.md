@@ -11,12 +11,13 @@ A small desktop app that manages your 3DS SD card: games, custom firmware setup,
 - Lists the games installed on your console and the `.3ds`, `.cci` and `.cia` files on the SD card, with their sizes.
 - Names installed games from matching `.cia` files, your own list, or the console itself once your key files are set up (see below).
 - Copies game files to the card with a progress percentage.
+- Settings can automatically find and remember a mounted 3DS SD card by its volume identity and 3DS folder IDs; the title bar shows used and total space.
 
 ### Easy custom firmware (CFW) setup
 - Checks whether the card already has CFW.
 - Asks for your console model and system version, then picks the method that [3ds.hacks.guide](https://3ds.hacks.guide/) recommends (Soundhax, SSLoth, safecerthax, super-skaterhax or MSET9).
 - Downloads that method's files to the SD card and walks you through it one step at a time.
-- Runs the MSET9 script for you in a terminal (Linux).
+- Runs the MSET9 script for you in a terminal window, on Windows, macOS and Linux (needs Python 3).
 - Copies the finalize scripts that install the usual homebrew and back up your console.
 
 Some steps still happen on the 3DS itself. Keep the guide open while you work.
@@ -32,51 +33,82 @@ Some steps still happen on the 3DS itself. Keep the guide open while you work.
 - Click **Installed** to list the themes already on your SD card.
 - Apply themes on the 3DS with [Anemone3DS](https://github.com/astronautlevel2/Anemone3DS).
 
-### `.cia` and `.3ds` conversion
-- Converts game files in either direction using [makerom](https://github.com/3DSGuy/Project_CTR). Choose the target format in Settings.
-- Files must be decrypted first, for example with GodMode9.
+### `.cia`, `.3ds` and `.cci` conversion
+- Choose the default target format in Settings, then use **Automatically convert added files** to convert files as you add them. You can also convert an existing file from its row on the Games page.
+- `.3ds` and `.cci` are both cartridge image formats. The downloads include [rom-converto](https://github.com/DevYukine/rom-converto) v0.28.0, which handles encrypted dumps. A program built directly with Cargo uses rom-converto from your PATH.
+- [makerom](https://github.com/3DSGuy/Project_CTR) remains a fallback and requires decrypted input. It is included in the downloads, or can be put on your PATH for a source build.
+- rom-converto's CIA output is unsigned and intended for custom firmware or emulators, not stock 3DS systems.
+- Conversion shows a percentage while it runs. When custom-install is checked, converted CIA files are staged on the computer, installed, then deleted after custom-install reports success. Original source files are kept.
 
 ## Install
 
-### Linux (Debian, Ubuntu, Linux Mint)
+Download the file for your system from the Releases page. rom-converto and makerom are included in all of them.
 
-Download the `.deb` from the Releases page, then run this in the folder you saved it to:
+| System | File |
+|---|---|
+| Windows 10 and 11 (64-bit) | `...-windows-x64-portable.exe` |
+| macOS, Apple silicon (M1 and newer) | `...-macos-apple-silicon.dmg` |
+| macOS, Intel | `...-macos-intel.dmg` |
+| Debian, Ubuntu, Linux Mint | `.deb` |
+| Fedora, openSUSE | `.rpm` |
+| Any other recent Linux | `.AppImage` or `.tar.gz` |
 
-```sh
-sudo apt install ./tiny3dsbackupmanager_*.deb
-```
+The MSET9 script and custom-install need [Python 3](https://www.python.org/downloads/). Linux usually has it already.
 
-Open **Tiny3DSBackupManager** from your app menu. makerom and save3ds_fuse are included.
+### Windows
 
-### Other platforms
+No installer: run the `.exe`. Settings are kept in a `Tiny3DSBackupManager-data` folder next to it, so keep it in a folder you can write to. It is not signed, so SmartScreen may warn you: choose **More info**, then **Run anyway**.
 
-There are no ready-made builds for Windows or macOS yet, and the app has not been tested on them. You can try building it from source with Rust (see `rust-version` in `Cargo.toml`) and a C compiler:
+### macOS
 
-```sh
-cargo build --release
-```
-
-The program is created in `target/release/`. For conversion, install makerom and add it to your PATH. The MSET9 button only works on Linux.
-
-### Building the .deb
-
-You need Rust, a C compiler, git, make, the OpenSSL development files and the dpkg tools.
+Open the `.dmg` and drag the app to Applications. It is not signed with an Apple developer account, so macOS blocks it the first time. Either allow it under **System Settings > Privacy & Security > Open Anyway**, or run:
 
 ```sh
-./build-deb.sh
+xattr -dr com.apple.quarantine /Applications/Tiny3DSBackupManager.app
 ```
 
-The package is created in `dist/`.
+The second way also unblocks the included converters. Allow access to removable volumes if asked.
+
+### Linux
+
+```sh
+sudo apt install ./tiny3dsbackupmanager_*.deb              # Debian, Ubuntu, Mint
+sudo dnf install ./Tiny3DSBackupManager-*.rpm              # Fedora
+chmod +x Tiny3DSBackupManager-*.AppImage && ./Tiny3DSBackupManager-*.AppImage
+```
+
+For the `.tar.gz`, unpack it and run `bin/tiny3dsbackupmanager`. The AppImage and `.tar.gz` need OpenSSL 3, and setting up custom-install needs Python's `venv` module.
+
+## Building
+
+GitHub builds everything: see [`.github/workflows/build.yml`](.github/workflows/build.yml). Every push leaves the files on the run's page under **Actions**. To publish a release, push a version tag:
+
+```sh
+git tag v6.3.1
+git push origin v6.3.1
+```
+
+To build on your own computer you need Rust (see `rust-version` in `Cargo.toml`), a C compiler, git and curl:
+
+| System | Command |
+|---|---|
+| Windows (Git Bash) | `bash packaging/windows.sh` |
+| macOS | `bash packaging/macos.sh` |
+| Linux (also needs make, OpenSSL development files, rpm and dpkg tools) | `bash packaging/linux.sh` |
+
+The files are created in `dist/`.
 
 ## Installing .cia files straight to the console
 
-This is optional. On the Games page:
+This is optional. In Settings, follow **Dump custom-install key files** to dump the two files from your 3DS. Then on the Games page:
 
-1. Click **Key files folder** and put your own console's `boot9.bin` and `movable.sed` in it.
-2. Click **Set up tool**. This downloads [custom-install](https://github.com/ihaveamac/custom-install) and takes a few minutes.
-3. After installing games, run `custom-install-finalize` on the 3DS.
+1. Click **Key files folder** and put the files from your console's SD card `gm9/out` folder there.
+2. Click **Set up + add finalizer**. This sets up [custom-install](https://github.com/ihaveamac/custom-install) on the computer and copies `custom-install-finalize.3dsx` to `/3ds` on the selected SD card.
+3. After installing games, run `custom-install-finalize` through Homebrew Launcher on the 3DS.
 
-Keep these key files private. Without them, `.cia` files are copied to `/cias`.
+The Games page checks the computer-side tool and key files, and whether a valid finalizer file is present on the SD card. After installing games, run the finalizer through Homebrew Launcher on the 3DS; the computer cannot confirm that on-console step.
+
+Keep these key files private. Without them, existing `.cia` files are copied to `/cias`. A newly converted CIA stays on the computer until custom-install is ready; after a successful install the temporary converted file is deleted.
 
 ## Naming installed games yourself
 

@@ -2,13 +2,16 @@
 
 //! Finds 3DS games on an SD card: installed titles and .3ds/.cci/.cia files.
 
-use anyhow::{Context, Result, bail};
+use crate::{config::contents::ConversionFormat, tools};
+use anyhow::{Context, Result, anyhow, bail};
 use std::{
     collections::HashMap,
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    thread,
+    time::Duration,
 };
 
 #[derive(Debug, Clone)]
@@ -94,48 +97,153 @@ pub fn add(src: &Path, sd: &Path, progress: &mut dyn FnMut(u8)) -> Result<String
     Ok(format!("Copied to {}", dest.display()))
 }
 
-/// The makerom shipped in the .deb, or else the one on the PATH
-fn makerom() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| {
-            Some(
-                exe.parent()?
-                    .parent()?
-                    .join("lib/tiny3dsbackupmanager/makerom"),
-            )
-        })
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| "makerom".into())
+/// The converter shipped with the app, or else the user's PATH copy
+fn tool(name: &str) -> PathBuf {
+    tools::find(name).unwrap_or_else(|| name.into())
 }
 
-/// Converts between .3ds and .cia with makerom. The input must be decrypted.
-pub fn convert(src: &Path, sd: &Path, to_3ds: bool) -> Result<String> {
-    let (flag, ext) = if to_3ds {
-        ("-ciatocci", "3ds")
-    } else {
-        ("-ccitocia", "cia")
+/// Converts CIA to CCI/3DS and back, including encrypted dumps, with
+/// rom-converto. Makerom remains a fallback for decrypted files. `.3ds` and `.cci` are the same
+/// cartridge image container here, so changing between those extensions only
+/// copies the file.
+fn run_converter(
+    command: &mut Command,
+    source_size: u64,
+    output_path: &Path,
+    progress: &mut dyn FnMut(u8),
+) -> Result<Option<()>> {
+    let mut child = match command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
     };
-    let dest = destination(src, sd, ext)?;
-    let part = dest.with_extension("part");
-    let output = Command::new(makerom())
-        .arg(flag)
-        .arg(src)
-        .arg("-o")
-        .arg(&part)
-        .output()
-        .context("Could not run makerom. Install it and put it on your PATH")?;
-    let too_big = fs::metadata(&part).is_ok_and(|m| m.len() > MAX_FILE);
-    if !output.status.success() || too_big {
-        let _ = fs::remove_file(&part);
+
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let stdout_reader = thread::spawn(move || {
+        let mut stdout = stdout;
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut bytes = Vec::new();
+        let _ = stderr.read_to_end(&mut bytes);
+        bytes
+    });
+
+    progress(0);
+    let mut shown = 0u8;
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break status,
+            None => {
+                if let Ok(metadata) = std::fs::metadata(output_path) {
+                    // Output size gives a useful estimate while the converter writes. Keep it
+                    // below 100 because the only confirmed completion is a successful exit.
+                    let estimated = metadata
+                        .len()
+                        .saturating_mul(100)
+                        .checked_div(source_size.max(1))
+                        .unwrap_or(0)
+                        .min(95) as u8;
+                    if estimated > shown {
+                        shown = estimated;
+                        progress(shown);
+                    }
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
         bail!(
-            "Conversion failed. Encrypted dumps must be decrypted with GodMode9 first. {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            "converter failed: {}{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
         );
     }
+    Ok(Some(()))
+}
+
+pub fn convert(
+    src: &Path,
+    sd: &Path,
+    target: ConversionFormat,
+    progress: &mut dyn FnMut(u8),
+) -> Result<PathBuf> {
+    let source_ext = extension(src);
+    let target_ext = target.extension();
+    if !matches!(source_ext.as_str(), "cia" | "3ds" | "cci") {
+        bail!("Only .cia, .3ds and .cci files can be converted");
+    }
+    let dest = destination(src, sd, target_ext)?;
+    let part = dest.with_extension(format!("part.{target_ext}"));
+    let is_cart = |ext: &str| matches!(ext, "3ds" | "cci");
+
+    if source_ext == target_ext {
+        bail!("The file is already in .{target_ext} format");
+    }
+    if is_cart(&source_ext) && is_cart(target_ext) {
+        if fs::metadata(src)?.len() > MAX_FILE {
+            bail!("The file is too big for a FAT32 SD card");
+        }
+        if let Err(e) =
+            copy_with_progress(src, &part, progress).and_then(|()| fs::rename(&part, &dest))
+        {
+            let _ = fs::remove_file(&part);
+            return Err(e.into());
+        }
+        return Ok(dest);
+    }
+
+    // rom-converto supports CIA <-> CCI/3DS and produces an explicit output
+    // path. Its output extension selects .cci versus .3ds.
+    let source_size = fs::metadata(src)?.len();
+    let mut rom_command = tools::command(tool("rom-converto"));
+    rom_command.args(["ctr", "convert"]).arg(src).arg(&part);
+    let result: Result<()> = match run_converter(&mut rom_command, source_size, &part, progress) {
+        Ok(Some(())) => Ok(()),
+        Ok(None) => {
+            let flag = if target == ConversionFormat::Cia {
+                "-ccitocia"
+            } else {
+                "-ciatocci"
+            };
+            let mut makerom_command = tools::command(tool("makerom"));
+            makerom_command.arg(flag).arg(src).arg("-o").arg(&part);
+            match run_converter(&mut makerom_command, source_size, &part, progress) {
+                Ok(Some(())) => Ok(()),
+                Ok(None) => Err(anyhow!(
+                    "Could not find the bundled/PATH rom-converto or makerom converter"
+                )),
+                Err(error) => Err(error).context(
+                    "makerom conversion failed. Encrypted dumps require rom-converto; this fallback needs decrypted input",
+                ),
+            }
+        }
+        Err(error) => Err(error).context("Could not run rom-converto"),
+    };
+    if let Err(error) = result {
+        let _ = fs::remove_file(&part);
+        return Err(error);
+    }
+
+    let too_big = fs::metadata(&part).is_ok_and(|m| m.len() > MAX_FILE);
+    if !part.is_file() || too_big {
+        let _ = fs::remove_file(&part);
+        bail!("Conversion did not create a valid output file (FAT32 limit is 4 GiB)");
+    }
     fs::rename(&part, &dest)?;
-    Ok(format!("Converted to {}", dest.display()))
+    progress(100);
+    Ok(dest)
 }
 
 fn extension(path: &Path) -> String {

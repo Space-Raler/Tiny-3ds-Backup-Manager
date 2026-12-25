@@ -12,7 +12,11 @@ pub(super) struct ConfigContents {
     pub(super) mount_point: Option<PathBuf>,
     pub(super) theme_preference: ThemePreference,
     pub(super) convert_to_3ds: bool,
+    pub(super) convert_to_cci: bool,
+    pub(super) auto_convert: bool,
     pub(super) direct_cia_install: bool,
+    pub(super) auto_detect_sd: bool,
+    pub(super) remembered_sd_identity: Option<String>,
     pub(super) console_model: Option<Model>,
     pub(super) console_version: String,
 }
@@ -23,7 +27,11 @@ impl Default for ConfigContents {
             mount_point: None,
             theme_preference: ThemePreference::default(),
             convert_to_3ds: false,
+            convert_to_cci: false,
+            auto_convert: false,
             direct_cia_install: true,
+            auto_detect_sd: false,
+            remembered_sd_identity: None,
             console_model: None,
             console_version: String::new(),
         }
@@ -39,4 +47,23 @@ pub enum ThemePreference {
     System,
     Light,
     Dark,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ConversionFormat {
+    #[default]
+    Cia,
+    ThreeDs,
+    Cci,
+}
+
+impl ConversionFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Cia => "cia",
+            Self::ThreeDs => "3ds",
+            Self::Cci => "cci",
+        }
+    }
 }

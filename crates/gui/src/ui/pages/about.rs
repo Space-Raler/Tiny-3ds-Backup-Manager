@@ -10,10 +10,7 @@ use iced::{
     Alignment, Element, Length,
     widget::{column, image, row, space, text},
 };
-use lucide_icons::{
-    Icon,
-    iced::icon_alert_triangle,
-};
+use lucide_icons::{Icon, iced::icon_alert_triangle};
 use std::sync::LazyLock;
 
 const ICON_BYTES: &[u8] = include_bytes!(concat!(

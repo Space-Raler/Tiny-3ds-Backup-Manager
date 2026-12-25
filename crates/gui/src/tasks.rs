@@ -8,18 +8,115 @@ use crate::{
     state::{AppState, GAMEBREW_PAGE_SIZE, GamebrewList},
     ui::pages::Page,
 };
-use iced::Task;
-use smol::{channel::unbounded, unblock};
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
 use backup_core::{
     cfw::{self, Method, Model, SystemVersion},
-    config::Config,
+    config::{Config, contents::ConversionFormat},
     drive_info::DriveInfoState,
     gamebrew::{self, Entry},
 };
+use iced::Task;
+use smol::{
+    channel::{Sender, unbounded},
+    unblock,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn create_conversion_staging(data_dir: &Path) -> Result<PathBuf, String> {
+    let root = data_dir.join("conversion-staging");
+    fs::create_dir_all(&root)
+        .map_err(|e| format!("Could not create local conversion folder: {e}"))?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| format!("Could not read system time: {e}"))?
+        .as_nanos();
+    for suffix in 0..100u8 {
+        let path = root.join(format!("{}-{stamp}-{suffix}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Could not create {}: {error}", path.display())),
+        }
+    }
+    Err("Could not create a unique local conversion folder".into())
+}
+
+fn convert_game_file(
+    src: &Path,
+    sd: &Path,
+    target: ConversionFormat,
+    custom_install_selected: bool,
+    custom_install_ready: bool,
+    data_dir: &Path,
+    tx: &Sender<Message>,
+    label: &str,
+) -> Result<String, String> {
+    let stage_dir = if target == ConversionFormat::Cia && custom_install_selected {
+        Some(create_conversion_staging(data_dir)?)
+    } else {
+        None
+    };
+    let output_root = stage_dir.as_deref().unwrap_or(sd);
+    let progress_tx = tx.clone();
+    let converted = match backup_core::games3ds::convert(src, output_root, target, &mut |percent| {
+        let _ = progress_tx.try_send(Message::GameProgress(format!(
+            "Converting {label}: {percent}%"
+        )));
+    }) {
+        Ok(converted) => converted,
+        Err(error) => {
+            if let Some(stage_dir) = &stage_dir {
+                let _ = fs::remove_dir_all(stage_dir);
+            }
+            return Err(format!("{error:#}"));
+        }
+    };
+
+    if let Some(stage_dir) = stage_dir {
+        if !custom_install_ready {
+            return Err(format!(
+                "Converted CIA kept on this computer at {}. Custom-install is selected but is not ready; finish setting it up before installing",
+                converted.display()
+            ));
+        }
+
+        let install_tx = tx.clone();
+        let installed =
+            backup_core::custom_install::install(data_dir, sd, &converted, &mut |percent| {
+                let _ = install_tx.try_send(Message::GameProgress(format!(
+                    "Installing converted {label}: {percent}%"
+                )));
+            });
+        let message = match installed {
+            Ok(message) => message,
+            Err(error) => {
+                return Err(format!(
+                    "{error:#}. The converted CIA was kept on this computer at {}",
+                    converted.display()
+                ));
+            }
+        };
+
+        if let Err(error) = fs::remove_file(&converted) {
+            return Ok(format!(
+                "{message}. Installation succeeded, but the temporary converted CIA could not be deleted at {}: {error}",
+                converted.display()
+            ));
+        }
+        if let Err(error) = fs::remove_dir_all(&stage_dir) {
+            return Ok(format!(
+                "{message}. Installation succeeded and the CIA was deleted, but temporary folder cleanup failed: {error}"
+            ));
+        }
+        Ok(format!("{message}. Temporary converted CIA deleted"))
+    } else {
+        Ok(format!("Converted to {}", converted.display()))
+    }
+}
 
 impl AppState {
     pub fn init_task(&self) -> Task<Message> {
@@ -44,22 +141,11 @@ impl AppState {
 
     /// Opens mset9.py from the SD card in a terminal, where you answer its prompts
     pub fn run_mset9(&self) -> Result<(), String> {
-        let script = self
+        let sd = self
             .config
             .mount_point()
-            .map(|sd| sd.join("mset9.py"))
-            .filter(|p| p.is_file())
-            .ok_or("mset9.py is not on the SD card. Download the files first")?;
-        std::process::Command::new("x-terminal-emulator")
-            .args(["-e", "sh", "-c"])
-            .arg(r#"python3 "$1"; echo; echo "Press Enter to close"; read _"#)
-            .arg("sh")
-            .arg(script)
-            // keeps the terminal from holding the SD card busy
-            .current_dir("/")
-            .spawn()
-            .map_err(|e| format!("Could not open a terminal: {e}"))?;
-        Ok(())
+            .ok_or("Select the SD card first")?;
+        backup_core::mset9::run(sd, self.data_dir).map_err(|e| format!("{e:#}"))
     }
 
     pub fn refresh_sd_report(&mut self) {
@@ -107,7 +193,9 @@ impl AppState {
             unblock(move || {
                 paths
                     .iter()
-                    .map(|p| backup_core::themes::add(&mount_point, p).map_err(|e| format!("{e:#}")))
+                    .map(|p| {
+                        backup_core::themes::add(&mount_point, p).map_err(|e| format!("{e:#}"))
+                    })
                     .collect()
             }),
             Message::ThemesAdded,
@@ -115,7 +203,10 @@ impl AppState {
     }
 
     pub fn show_installed_themes(&mut self) {
-        self.themes.installed = self.config.mount_point().map(backup_core::themes::installed);
+        self.themes.installed = self
+            .config
+            .mount_point()
+            .map(backup_core::themes::installed);
     }
 
     /// Rereads the card, if the installed themes are on screen
@@ -188,15 +279,43 @@ impl AppState {
         if self.custom_install.setting_up {
             return Task::none();
         }
+        let Some(sd) = self.config.mount_point() else {
+            self.notifications
+                .push(Notification::error("Select the 3DS SD card first"));
+            return Task::none();
+        };
+        let sd = <Box<Path>>::from(sd);
+        let setup_needed = !self.custom_install.status.tool;
         self.custom_install.setting_up = true;
-        self.notifications.push(Notification::info(
-            "Setting up custom-install, this can take a few minutes",
-        ));
+        self.notifications.push(Notification::info(if setup_needed {
+            "Setting up custom-install and installing its finalizer; this can take a few minutes"
+        } else {
+            "Installing custom-install-finalize.3dsx to the SD card"
+        }));
         let data_dir = self.data_dir;
 
         Task::perform(
             unblock(move || {
-                backup_core::custom_install::setup(data_dir).map_err(|e| format!("{e:#}"))
+                let setup = if setup_needed {
+                    backup_core::custom_install::setup(data_dir)
+                } else {
+                    Ok("custom-install is already set up".to_string())
+                };
+                let finalizer = backup_core::custom_install::install_finalize(&sd);
+                match (setup, finalizer) {
+                    (Ok(setup), Ok(finalizer)) => Ok(format!(
+                        "{setup}. {finalizer}. Run it from Homebrew Launcher after installing titles."
+                    )),
+                    (Err(setup_error), Ok(finalizer)) => Err(format!(
+                        "{finalizer}, but custom-install setup failed: {setup_error:#}"
+                    )),
+                    (Ok(setup), Err(finalizer_error)) => Err(format!(
+                        "{setup}, but installing the finalizer failed: {finalizer_error:#}"
+                    )),
+                    (Err(setup_error), Err(finalizer_error)) => Err(format!(
+                        "Custom-install setup failed: {setup_error:#}; installing the finalizer also failed: {finalizer_error:#}"
+                    )),
+                }
             }),
             Message::CustomInstallSetUp,
         )
@@ -204,6 +323,91 @@ impl AppState {
 
     pub fn refresh_custom_install(&mut self) {
         self.custom_install.status = backup_core::custom_install::status(self.data_dir);
+        self.custom_install.finalizer = self
+            .config
+            .mount_point()
+            .map(backup_core::custom_install::finalize_status);
+    }
+
+    pub fn auto_detect_sd_task(&mut self) -> Task<Message> {
+        if !self.config.auto_detect_sd() || self.sd_detection_pending {
+            return Task::none();
+        }
+        self.sd_detection_pending = true;
+        Task::perform(
+            unblock(backup_core::drive_info::detect_3ds_sds),
+            Message::DetectedSdCards,
+        )
+    }
+
+    pub fn detected_sd_cards_task(
+        &mut self,
+        cards: Vec<backup_core::drive_info::DetectedSd>,
+    ) -> Task<Message> {
+        self.sd_detection_pending = false;
+        if !self.config.auto_detect_sd() {
+            return Task::none();
+        }
+        if self.games_busy
+            || self.cfw.busy
+            || self.themes.installing
+            || self.custom_install.setting_up
+        {
+            return Task::none();
+        }
+
+        let remembered = self.config.remembered_sd_identity().map(str::to_owned);
+        let current = self.config.mount_point().map(Path::to_path_buf);
+        let active_identity = current
+            .as_deref()
+            .and_then(backup_core::drive_info::sd_identity);
+
+        let selected = if let Some(identity) = remembered.as_deref().or(active_identity.as_deref())
+        {
+            cards.iter().find(|card| card.identity == identity).cloned()
+        } else if cards.len() == 1 {
+            cards.into_iter().next()
+        } else {
+            None
+        };
+
+        if let Some(card) = selected {
+            let same_mount = current.as_deref() == Some(card.mount_point.as_path());
+            let same_identity = remembered.as_deref() == Some(card.identity.as_str());
+            if same_mount && same_identity {
+                self.drive = DriveInfoState::load(&card.mount_point);
+                self.refresh_custom_install();
+                return Task::none();
+            }
+
+            self.themes.installed = None;
+            self.title_names.clear();
+            let mount_task = update_config(
+                &mut self.config,
+                ConfigMessage::SetMountPoint(card.mount_point.clone(), Some(card.identity)),
+            )
+            .map(Message::Config);
+            return Task::batch([mount_task, self.refresh_games_task()]);
+        }
+
+        // Never silently switch to a different card when the remembered one is
+        // absent. Clear a stale or mismatched selection and wait for its return.
+        let current_is_expected = current.as_deref().is_some_and(|path| {
+            path.is_dir()
+                && remembered
+                    .as_deref()
+                    .is_none_or(|identity| active_identity.as_deref() == Some(identity))
+        });
+        if current.is_some() && !current_is_expected {
+            self.themes.installed = None;
+            self.title_names.clear();
+            self.games3ds.clear();
+            self.drive = DriveInfoState::Loading;
+            self.custom_install.finalizer = None;
+            update_config(&mut self.config, ConfigMessage::ClearMountPoint).map(Message::Config)
+        } else {
+            Task::none()
+        }
     }
 
     pub fn load_gamebrew_task(&mut self, force_refresh: bool) -> Task<Message> {
@@ -279,10 +483,15 @@ impl AppState {
                 if !direct {
                     return Ok(false);
                 }
-                backup_core::custom_install::install(data_dir, &mount_point, cia, &mut |percent| {
-                    let text = format!("Installing {}: {percent}%", entry.title);
-                    let _ = tx.try_send(Message::GameProgress(text));
-                })?;
+                backup_core::custom_install::install(
+                    data_dir,
+                    &mount_point,
+                    cia,
+                    &mut |percent| {
+                        let text = format!("Installing {}: {percent}%", entry.title);
+                        let _ = tx.try_send(Message::GameProgress(text));
+                    },
+                )?;
                 Ok(true)
             })
             .map_err(|e| format!("{e:#}"));
@@ -293,6 +502,7 @@ impl AppState {
     }
 
     pub fn refresh_games_task(&mut self) -> Task<Message> {
+        self.refresh_custom_install();
         self.refresh_sd_report();
         self.scan_games();
         Task::batch([self.title_names_task(), self.get_drive_info_task()])
@@ -307,7 +517,11 @@ impl AppState {
         }
         let sd = <Box<Path>>::from(sd);
         self.refresh_custom_install();
-        let direct = self.config.direct_cia_install() && self.custom_install.status.ready();
+        let custom_install_selected = self.config.direct_cia_install();
+        let custom_install_ready = self.custom_install.status.ready();
+        let direct = custom_install_selected && custom_install_ready;
+        let auto_convert = self.config.auto_convert();
+        let target = self.config.conversion_format();
         let data_dir = self.data_dir;
         self.games_busy = true;
 
@@ -319,25 +533,47 @@ impl AppState {
                 .enumerate()
                 .map(|(i, p)| {
                     let name = p.file_name().unwrap_or_default().to_string_lossy();
-                    let cia = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cia"));
-                    let install = direct && cia;
-                    let verb = if install { "Installing" } else { "Copying" };
+                    let ext = p
+                        .extension()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_ascii_lowercase();
+                    let should_convert = auto_convert && ext != target.extension();
                     let of = if count > 1 {
                         format!(" ({} of {count})", i + 1)
                     } else {
                         String::new()
                     };
-                    let mut progress = |percent| {
-                        let text = format!("{verb} {name}{of}: {percent}%");
-                        let _ = tx.try_send(Message::GameProgress(text));
+                    let label = format!("{name}{of}");
+                    let progress_tx = tx.clone();
+                    let progress = |verb: &str, percent| {
+                        let text = format!("{verb} {label}: {percent}%");
+                        let _ = progress_tx.try_send(Message::GameProgress(text));
                     };
-                    progress(0);
-                    if install {
-                        backup_core::custom_install::install(data_dir, &sd, p, &mut progress)
+                    if should_convert {
+                        convert_game_file(
+                            p,
+                            &sd,
+                            target,
+                            custom_install_selected,
+                            custom_install_ready,
+                            data_dir,
+                            &tx,
+                            &label,
+                        )
+                    } else if direct && ext == "cia" {
+                        progress("Installing", 0);
+                        backup_core::custom_install::install(data_dir, &sd, p, &mut |percent| {
+                            progress("Installing", percent)
+                        })
+                        .map_err(|e| format!("{e:#}"))
                     } else {
-                        backup_core::games3ds::add(p, &sd, &mut progress)
+                        progress("Copying", 0);
+                        backup_core::games3ds::add(p, &sd, &mut |percent| {
+                            progress("Copying", percent)
+                        })
+                        .map_err(|e| format!("{e:#}"))
                     }
-                    .map_err(|e| format!("{e:#}"))
                 })
                 .collect();
             let _ = tx.try_send(Message::GameFilesDone(results));
@@ -354,15 +590,31 @@ impl AppState {
             return Task::none();
         }
         let sd = <Box<Path>>::from(sd);
-        let to_3ds = self.config.convert_to_3ds();
+        self.refresh_custom_install();
+        let target = self.config.conversion_format();
+        let custom_install_selected =
+            target == ConversionFormat::Cia && self.config.direct_cia_install();
+        let custom_install_ready = self.custom_install.status.ready();
+        let data_dir = self.data_dir;
         self.games_busy = true;
 
-        Task::perform(
-            unblock(move || {
-                vec![backup_core::games3ds::convert(&path, &sd, to_3ds).map_err(|e| format!("{e:#}"))]
-            }),
-            Message::GameFilesDone,
-        )
+        let (tx, rx) = unbounded();
+        std::thread::spawn(move || {
+            let filename = path.file_name().unwrap_or_default().to_string_lossy();
+            let result = convert_game_file(
+                &path,
+                &sd,
+                target,
+                custom_install_selected,
+                custom_install_ready,
+                data_dir,
+                &tx,
+                &filename,
+            );
+            let _ = tx.try_send(Message::GameFilesDone(vec![result]));
+        });
+
+        Task::stream(rx)
     }
 
     pub fn scan_games(&mut self) {
@@ -385,7 +637,8 @@ impl AppState {
 
         Task::perform(
             unblock(move || {
-                backup_core::custom_install::title_names(data_dir, &sd).map_err(|e| format!("{e:#}"))
+                backup_core::custom_install::title_names(data_dir, &sd)
+                    .map_err(|e| format!("{e:#}"))
             }),
             Message::GotTitleNames,
         )
