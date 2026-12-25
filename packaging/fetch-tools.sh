@@ -44,7 +44,7 @@ if [ -z "$makerom" ]; then
 else
   name="$MAKEROM_TAG-$makerom.zip"
   download "https://github.com/3DSGuy/Project_CTR/releases/download/$MAKEROM_TAG/$name" "$name"
-  unzip -o -q "$CACHE/$name" -d "$OUT"
+  if command -v unzip >/dev/null; then unzip -o -q "$CACHE/$name" -d "$OUT"; else "${SYSTEMROOT:?}/System32/tar.exe" -xf "$CACHE/$name" -C "$OUT"; fi
 fi
 curl -fL --retry 3 -o "$OUT/makerom-LICENSE" \
   "https://raw.githubusercontent.com/3DSGuy/Project_CTR/$MAKEROM_COMMIT/makerom/LICENSE"
