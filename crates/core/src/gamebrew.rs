@@ -56,6 +56,8 @@ impl Entry {
 pub struct Details {
     pub icon: Option<PathBuf>,
     pub download_url: Option<String>,
+    /// Every download on the page, the first one isn't always the 3DS build
+    pub download_urls: Vec<String>,
 }
 
 fn selector(css: &str) -> Selector {
@@ -113,20 +115,25 @@ pub fn parse_list(html: &str) -> Vec<Entry> {
     entries
 }
 
-/// Returns the icon URL and the download URL of an entry page
-pub fn parse_page(html: &str) -> (Option<String>, Option<String>) {
+/// Returns the icon URL and the download URLs of an entry page
+pub fn parse_page(html: &str) -> (Option<String>, Vec<String>) {
     let doc = Html::parse_document(html);
     let icon = doc
         .select(&selector("meta[property='og:image']"))
         .filter_map(|m| m.value().attr("content"))
         .map(absolute)
         .find(|url| !url.contains("Gb-logo"));
-    let download = doc
+    let mut downloads: Vec<String> = Vec::new();
+    for href in doc
         .select(&selector("a[href]"))
         .filter_map(|a| a.value().attr("href"))
-        .find(|href| href.starts_with(DOWNLOAD_PREFIX))
-        .map(str::to_owned);
-    (icon, download)
+        .filter(|href| href.starts_with(DOWNLOAD_PREFIX))
+    {
+        if !downloads.iter().any(|d| d == href) {
+            downloads.push(href.to_owned());
+        }
+    }
+    (icon, downloads)
 }
 
 /// The list, cached for a day
@@ -161,14 +168,16 @@ pub fn load_list(data_dir: &Path, force_refresh: bool) -> Result<Vec<Entry>> {
 pub fn load_details(data_dir: &Path, entry: &Entry) -> Result<Details> {
     let dir = data_dir.join("gamebrew");
     let meta = dir.join(format!("{}.json", entry.slug()));
-    if let Ok(bytes) = fs::read(&meta) {
-        let mut details: Details = serde_json::from_slice(&bytes)?;
+    // caches from older versions fail to parse and are fetched again
+    if let Ok(bytes) = fs::read(&meta)
+        && let Ok(mut details) = serde_json::from_slice::<Details>(&bytes)
+    {
         // the saved path may point to an older data folder
         details.icon = details.icon.and_then(|p| Some(dir.join(p.file_name()?)));
         return Ok(details);
     }
 
-    let (icon_url, download_url) = parse_page(&get_string(&entry.page_url, timeout::GENERIC_API)?);
+    let (icon_url, download_urls) = parse_page(&get_string(&entry.page_url, timeout::GENERIC_API)?);
     fs::create_dir_all(&dir)?;
     let mut complete = true;
     let icon = icon_url.and_then(|url| match get_bytes(&url, timeout::GENERIC_API) {
@@ -183,7 +192,11 @@ pub fn load_details(data_dir: &Path, entry: &Entry) -> Result<Details> {
             None
         }
     });
-    let details = Details { icon, download_url };
+    let details = Details {
+        icon,
+        download_url: download_urls.first().cloned(),
+        download_urls,
+    };
     if complete {
         fs::write(meta, serde_json::to_vec(&details)?)?;
     }
@@ -295,17 +308,51 @@ fn unpack(bytes: Vec<u8>, url: &str) -> Result<Vec<(PathBuf, Vec<u8>)>> {
 /// have the file copied to /cias instead.
 pub type CiaInstaller<'a> = dyn FnMut(&Path) -> Result<bool> + 'a;
 
+/// The two kinds of app a download can hold
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// .3dsx and its data, run from the Homebrew Launcher
+    Threedsx,
+    /// .cia, installed to the HOME Menu
+    Cia,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Installed(String),
+    /// The download has both kinds, call `install` again with one of them
+    Choose(String),
+}
+
+type Files = Vec<(PathBuf, Vec<u8>)>;
+
+fn has(files: &Files, format: Format) -> bool {
+    let wanted = match format {
+        Format::Threedsx => "3dsx",
+        Format::Cia => "cia",
+    };
+    files.iter().any(|(p, _)| extension(p) == wanted)
+}
+
+/// Adds the files of a further download if it has a kind still missing
+fn merge(files: &mut Files, more: Files) {
+    for format in [Format::Threedsx, Format::Cia] {
+        if !has(files, format) && has(&more, format) {
+            let cia = format == Format::Cia;
+            files.extend(
+                more.iter()
+                    .filter(|(p, _)| (extension(p) == "cia") == cia)
+                    .cloned(),
+            );
+        }
+    }
+}
+
 fn write_to_sd(
     sd: &Path,
-    bytes: Vec<u8>,
-    url: &str,
-    slug: &str,
+    files: Files,
     install_cia: &mut CiaInstaller<'_>,
 ) -> Result<(usize, usize, Vec<String>)> {
-    let files = place(unpack(bytes, url)?, slug);
-    if files.is_empty() {
-        bail!("this download has no .3dsx or .cia file, open the page for instructions");
-    }
     let temp = tempfile::tempdir()?;
     let (mut copied, mut installed, mut errors) = (0, 0, Vec::new());
     for (path, data) in files {
@@ -330,17 +377,73 @@ fn write_to_sd(
     Ok((copied, installed, errors))
 }
 
+/// Puts a download that can't be installed into /downloads/<slug>, unpacked if possible
+fn save_download(sd: &Path, bytes: Vec<u8>, url: &str, slug: &str) -> Result<()> {
+    let name = url.rsplit('/').next().context("bad download link")?;
+    let files = match unpack(bytes.clone(), url) {
+        Ok(files) if !files.is_empty() => files,
+        _ => vec![(PathBuf::from(name), bytes)],
+    };
+    let root = sd.join("downloads").join(slug);
+    for (path, data) in files {
+        if !is_safe(&path) {
+            continue;
+        }
+        let dest = root.join(path);
+        fs::create_dir_all(dest.parent().context("invalid path")?)?;
+        fs::write(dest, data)?;
+    }
+    Ok(())
+}
+
 pub fn install(
     data_dir: &Path,
     sd: &Path,
     entry: &Entry,
+    choice: Option<Format>,
     install_cia: &mut CiaInstaller<'_>,
-) -> Result<String> {
-    let url = load_details(data_dir, entry)?
-        .download_url
-        .context("no download on this page, open it to see where to get it")?;
-    let bytes = get_bytes(&url, timeout::GENERIC_DOWNLOAD)?;
-    let (copied, installed, errors) = write_to_sd(sd, bytes, &url, &entry.slug(), install_cia)?;
+) -> Result<Outcome> {
+    let urls = load_details(data_dir, entry)?.download_urls;
+    if urls.is_empty() {
+        bail!("no download on this page, open it to see where to get it");
+    }
+    let slug = entry.slug();
+    let (mut files, mut fallback, mut failure) = (Files::new(), None, None);
+    for url in &urls {
+        let bytes = match get_bytes(url, timeout::GENERIC_DOWNLOAD) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                failure = Some(e);
+                continue;
+            }
+        };
+        match unpack(bytes.clone(), url) {
+            Ok(unpacked) => merge(&mut files, place(unpacked, &slug)),
+            // e.g. a .rar, which can still be saved as it is
+            Err(e) => failure = Some(e),
+        }
+        if has(&files, Format::Threedsx) && has(&files, Format::Cia) {
+            break;
+        }
+        fallback.get_or_insert((bytes, url));
+    }
+    if files.is_empty() {
+        let Some((bytes, url)) = fallback else {
+            return Err(failure.context("download failed")?);
+        };
+        save_download(sd, bytes, url, &slug)?;
+        return Ok(Outcome::Installed(format!(
+            "{} has no .3dsx or .cia, so it was saved to /downloads/{slug}. Open its page to see how to use it",
+            entry.title
+        )));
+    }
+    if has(&files, Format::Threedsx) && has(&files, Format::Cia) {
+        let Some(choice) = choice else {
+            return Ok(Outcome::Choose(slug));
+        };
+        files.retain(|(p, _)| (extension(p) == "cia") == (choice == Format::Cia));
+    }
+    let (copied, installed, errors) = write_to_sd(sd, files, install_cia)?;
     if !errors.is_empty() {
         bail!(
             "{}: direct install failed, the .cia was copied to /cias instead. {}",
@@ -348,13 +451,13 @@ pub fn install(
             errors.join(" ")
         );
     }
-    Ok(match installed {
+    Ok(Outcome::Installed(match installed {
         0 => format!("Installed {} ({copied} files)", entry.title),
         _ => format!(
             "Installed {} to the console. Now run custom-install-finalize on the 3DS",
             entry.title
         ),
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -387,7 +490,7 @@ mod tests {
             <a href="https://dlhb.gamebrew.org/3dshomebrews/yukifm.7z">dl</a>"#;
         let (icon, download) = parse_page(html);
         assert!(icon.unwrap().ends_with("Yukifm2.png"));
-        assert!(download.unwrap().ends_with("yukifm.7z"));
+        assert!(download[0].ends_with("yukifm.7z"));
     }
 
     #[test]
@@ -415,31 +518,45 @@ mod tests {
         assert!(placed(&["../x.cia", "notes.txt"]).is_empty());
     }
 
+    fn downloaded(name: &str) -> Files {
+        place(vec![(PathBuf::from(name), vec![1])], "app")
+    }
+
     #[test]
     fn installs_a_direct_download() {
         let sd = tempfile::tempdir().unwrap();
-        write_to_sd(
-            sd.path(),
-            vec![1],
-            "https://dlhb.gamebrew.org/x/tool.3dsx",
-            "tool",
-            &mut |_| Ok(false),
-        )
-        .unwrap();
-        assert!(sd.path().join("3ds/tool/tool.3dsx").is_file());
+        write_to_sd(sd.path(), downloaded("app.3dsx"), &mut |_| Ok(false)).unwrap();
+        assert!(sd.path().join("3ds/app/app.3dsx").is_file());
     }
 
     #[test]
     fn sends_cias_to_the_installer() {
-        let url = "https://dlhb.gamebrew.org/x/app.cia";
         let sd = tempfile::tempdir().unwrap();
-        let done = write_to_sd(sd.path(), vec![1], url, "app", &mut |p| Ok(p.is_file())).unwrap();
+        let done =
+            write_to_sd(sd.path(), downloaded("app.cia"), &mut |p| Ok(p.is_file())).unwrap();
         assert_eq!((done.0, done.1), (0, 1));
         assert!(!sd.path().join("cias").exists());
 
-        let done = write_to_sd(sd.path(), vec![1], url, "app", &mut |_| bail!("no")).unwrap();
+        let done = write_to_sd(sd.path(), downloaded("app.cia"), &mut |_| bail!("no")).unwrap();
         assert_eq!((done.0, done.1, done.2.len()), (1, 0, 1));
         assert!(sd.path().join("cias/app.cia").is_file());
+    }
+
+    #[test]
+    fn collects_both_kinds_from_separate_downloads() {
+        let mut files = downloaded("app.3dsx");
+        merge(&mut files, downloaded("app.cia"));
+        merge(&mut files, downloaded("old.cia"));
+        assert!(has(&files, Format::Threedsx) && has(&files, Format::Cia));
+        assert_eq!(files.len(), 2);
+    }
+
+    #[test]
+    fn keeps_downloads_it_cannot_install() {
+        let sd = tempfile::tempdir().unwrap();
+        let url = "https://dlhb.gamebrew.org/x/game.nds";
+        save_download(sd.path(), vec![1], url, "game").unwrap();
+        assert!(sd.path().join("downloads/game/game.nds").is_file());
     }
 
     /// Needs internet: `cargo test -p backup-core live_gamebrew -- --ignored`

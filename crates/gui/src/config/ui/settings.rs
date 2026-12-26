@@ -10,7 +10,7 @@ use crate::{
 use backup_core::config::contents::{ConversionFormat, ThemePreference};
 use iced::{
     Element, Length, padding,
-    widget::{Column, checkbox, column, radio, scrollable, text},
+    widget::{Column, checkbox, column, radio, row, scrollable, text},
 };
 use lucide_icons::Icon;
 use strum::IntoEnumIterator;
@@ -29,6 +29,100 @@ fn setting<T: Eq + Copy>(
         .spacing(5);
 
     my_group(label, content).icon(icon).into()
+}
+
+const KEY_STEPS: [&str; 6] = [
+    "Make sure GodMode9 is installed and the SD card is in the 3DS, then power the system off.",
+    "Hold START and press POWER to start GodMode9. If the chainloader opens, choose GodMode9.",
+    "For boot9.bin: open [M:] MEMORY VIRTUAL. Press L on boot9.bin to select it, press A, then choose Copy to 0:/gm9/out.",
+    "For movable.sed: open [1:] SYSNAND CTRNAND, then private. Select movable.sed, press A, then choose Copy to 0:/gm9/out.",
+    "Press START to reboot, then power off and put the SD card in your computer. Both files should be in /gm9/out.",
+    "Use Key files folder on the Games page and copy both files there without renaming them. Optional: seeddb.bin can go there too for some newer games.",
+];
+
+fn key_guide(step: Option<usize>) -> Element<'static, Message> {
+    let guide = my_button()
+        .label("Open the official dump guide")
+        .icon(Icon::ExternalLink)
+        .on_press(Message::Open(
+            "https://wiki.hacks.guide/wiki/3DS:Dump_system_files".into(),
+        ));
+    let Some(step) = step.map(|s| s.min(KEY_STEPS.len() - 1)) else {
+        return column![
+            text("Custom-install needs boot9.bin and movable.sed from the 3DS that uses this SD card. Keep these files private; movable.sed contains console-specific key data.").width(Length::Fill),
+            my_button()
+                .label("Start step-by-step guide")
+                .icon(Icon::ListChecks)
+                .on_press(Message::KeyGuideStep(Some(0))),
+            guide,
+        ]
+        .spacing(8)
+        .into();
+    };
+
+    let back = my_button().label("Back").icon(Icon::ChevronLeft);
+    let back = if step > 0 {
+        back.on_press(Message::KeyGuideStep(Some(step - 1)))
+    } else {
+        back
+    };
+    let next = if step + 1 < KEY_STEPS.len() {
+        my_button()
+            .label("Next")
+            .icon(Icon::ChevronRight)
+            .on_press(Message::KeyGuideStep(Some(step + 1)))
+    } else {
+        my_button()
+            .label("Done")
+            .icon(Icon::Check)
+            .on_press(Message::KeyGuideStep(None))
+    };
+
+    column![
+        text!("Step {} of {}", step + 1, KEY_STEPS.len()).size(12),
+        text(KEY_STEPS[step]).width(Length::Fill),
+        row![back, next].spacing(5),
+        guide,
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn repair(state: &AppState) -> Element<'_, Message> {
+    let intro = text("Use this if the 3DS doesn't detect the SD card. It checks and repairs the file system without formatting. The computer has to see the card, and the 3DS needs it to be FAT32.")
+        .width(Length::Fill);
+    let Some(sd) = state.config.mount_point() else {
+        return column![intro, text("Select the SD card first.")]
+            .spacing(8)
+            .into();
+    };
+    let start = my_button().label("Repair SD card").icon(Icon::Wrench);
+    if !state.confirm_repair {
+        let start = if state.games_busy {
+            start
+        } else {
+            start.on_press(Message::ConfirmRepair(true))
+        };
+        return column![intro, start].spacing(8).into();
+    }
+    column![
+        intro,
+        text!("WARNING: this changes the drive {}. Damaged files can be moved, cut short or deleted. Back up the card first if you can, and do not unplug it or close the app during the repair. Check that this is your SD card.", sd.display())
+            .style(text::danger)
+            .width(Length::Fill),
+        row![
+            my_button()
+                .label("I understand, repair")
+                .icon(Icon::Wrench)
+                .on_press(Message::RepairSd),
+            my_button()
+                .label("Cancel")
+                .on_press(Message::ConfirmRepair(false)),
+        ]
+        .spacing(5),
+    ]
+    .spacing(8)
+    .into()
 }
 
 pub fn settings(state: &AppState) -> Element<'_, Message> {
@@ -84,29 +178,42 @@ pub fn settings(state: &AppState) -> Element<'_, Message> {
     .into();
     let preferences = preferences.map(Message::Config);
 
-    let key_instructions = column![
-        text("Custom-install needs boot9.bin and movable.sed from the 3DS that uses this SD card. Keep these files private; movable.sed contains console-specific key data.").width(Length::Fill),
-        text("Before starting: make sure GodMode9 is installed and the SD card is in the 3DS. Power the system off.").width(Length::Fill),
-        text("1. Hold START and press POWER to start GodMode9. If the chainloader opens, choose GodMode9.").width(Length::Fill),
-        text("2. For boot9.bin: open [M:] MEMORY VIRTUAL. Press L on boot9.bin to select it, press A, then choose Copy to 0:/gm9/out.").width(Length::Fill),
-        text("3. For movable.sed: open [1:] SYSNAND CTRNAND, then private. Select movable.sed, press A, then choose Copy to 0:/gm9/out.").width(Length::Fill),
-        text("4. Press START to reboot, then power off and put the SD card in your computer. Both files should be in /gm9/out.").width(Length::Fill),
-        text("5. Use Key files folder on the Games page and copy both files there without renaming them. The app's README.txt in that folder has the same instructions.").width(Length::Fill),
-        text("Optional: seeddb.bin can be added to that folder for some newer games.").width(Length::Fill),
+    let save_to = |to_pc: bool, on_change: fn(bool) -> ConfigMessage| {
+        column![
+            radio("SD card", false, Some(to_pc), on_change),
+            radio("PC", true, Some(to_pc), on_change),
+        ]
+        .spacing(5)
+    };
+    let open_pc_folder = || {
+        let folder = state.pc_folder();
         my_button()
-            .label("Open the official dump guide")
-            .icon(Icon::ExternalLink)
-            .on_press(Message::Open(
-                "https://wiki.hacks.guide/wiki/3DS:Dump_system_files".into(),
-            )),
-    ]
-    .spacing(8);
+            .label("Open PC folder")
+            .icon(Icon::FolderOpen)
+            .on_press_with(move || {
+                // the folder has to exist before it can be opened
+                let _ = std::fs::create_dir_all(&folder);
+                Message::Open(folder.clone().into())
+            })
+    };
+    let homebrew_target: Element<'_, Message> =
+        Element::from(save_to(config.homebrew_to_pc(), ConfigMessage::SetHomebrewToPc))
+            .map(Message::Config);
+    let themes_target: Element<'_, Message> =
+        Element::from(save_to(config.themes_to_pc(), ConfigMessage::SetThemesToPc))
+            .map(Message::Config);
+    let homebrew_target = column![homebrew_target, open_pc_folder()].spacing(8);
+    let themes_target = column![themes_target, open_pc_folder()].spacing(8);
 
     scrollable(
         column![
             preferences,
+            my_group("Save downloaded homebrew to", homebrew_target).icon(Icon::Download),
+            my_group("Save downloaded themes to", themes_target).icon(Icon::Palette),
             my_group("SD card detection", auto_detect_sd).icon(Icon::HardDrive),
-            my_group("Dump custom-install key files", key_instructions).icon(Icon::HardDrive),
+            my_group("Repair SD card", repair(state)).icon(Icon::Wrench),
+            my_group("Dump custom-install key files", key_guide(state.key_guide_step))
+                .icon(Icon::HardDrive),
         ]
         .spacing(10)
         .padding(padding::all(10).right(20))

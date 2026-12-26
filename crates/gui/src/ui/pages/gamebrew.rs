@@ -8,7 +8,7 @@ use crate::{
         pages::{errored::errored, loading::loading},
     },
 };
-use backup_core::gamebrew::{Entry, LIST_URL};
+use backup_core::gamebrew::{Entry, Format, LIST_URL};
 use iced::{
     Alignment, Element, Length, padding,
     widget::{Column, column, container, image, row, scrollable, space, text},
@@ -24,14 +24,37 @@ fn entry_row<'a>(state: &'a AppState, entry: &'a Entry) -> Element<'a, Message> 
     };
 
     let install = my_button().label("Install").icon(Icon::Download);
-    let can_install = state.config.mount_point().is_some()
+    let can_install = (state.config.homebrew_to_pc() || state.config.mount_point().is_some())
         && !state.gamebrew.installing
         && details.is_some_and(|d| d.download_url.is_some());
     let install = if can_install {
-        install.on_press_with(|| Message::InstallGamebrew(entry.clone()))
+        install.on_press_with(|| Message::InstallGamebrew(entry.clone(), None))
     } else {
         install
     };
+    // the download had both kinds, offer them in place of Install
+    let install: Element<'_, Message> =
+        if state.gamebrew.choice.as_deref() == Some(entry.slug().as_str()) {
+            let pick = |label, format| {
+                let button = my_button().label(label);
+                if can_install {
+                    button.on_press_with(move || Message::InstallGamebrew(entry.clone(), Some(format)))
+                } else {
+                    button
+                }
+            };
+            row![
+                pick(".3dsx", Format::Threedsx),
+                pick(".cia", Format::Cia),
+                my_button()
+                    .label("Cancel")
+                    .on_press(Message::CancelGamebrewChoice),
+            ]
+            .spacing(5)
+            .into()
+        } else {
+            install.into()
+        };
 
     my_card(
         row![

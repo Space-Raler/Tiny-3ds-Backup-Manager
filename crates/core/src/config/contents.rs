@@ -19,6 +19,8 @@ pub(super) struct ConfigContents {
     pub(super) remembered_sd_identity: Option<String>,
     pub(super) console_model: Option<Model>,
     pub(super) console_version: String,
+    pub(super) homebrew_to_pc: bool,
+    pub(super) themes_to_pc: bool,
 }
 
 impl Default for ConfigContents {
@@ -34,6 +36,8 @@ impl Default for ConfigContents {
             remembered_sd_identity: None,
             console_model: None,
             console_version: String::new(),
+            homebrew_to_pc: false,
+            themes_to_pc: false,
         }
     }
 }

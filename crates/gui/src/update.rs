@@ -8,6 +8,7 @@ use crate::{
     state::{AppState, GamebrewList},
     ui::{dialogs, pages::Page},
 };
+use backup_core::gamebrew::Outcome;
 use iced::Task;
 
 impl AppState {
@@ -239,13 +240,40 @@ impl AppState {
                 self.gamebrew.details.insert(slug, details);
                 Task::none()
             }
-            Message::InstallGamebrew(entry) => self.install_gamebrew_task(entry),
+            Message::InstallGamebrew(entry, format) => self.install_gamebrew_task(entry, format),
+            Message::ConfirmRepair(show) => {
+                self.confirm_repair = show;
+                Task::none()
+            }
+            Message::RepairSd => self.repair_sd_task(),
+            Message::SdRepaired(res) => {
+                self.games_busy = false;
+                self.notifications.push(match res {
+                    Ok(msg) => Notification::success(msg),
+                    Err(e) => Notification::error(e),
+                });
+                self.refresh_games_task()
+            }
+            Message::KeyGuideStep(step) => {
+                self.key_guide_step = step;
+                Task::none()
+            }
+            Message::CancelGamebrewChoice => {
+                self.gamebrew.choice = None;
+                Task::none()
+            }
             Message::GamebrewInstalled(res) => {
                 self.gamebrew.installing = false;
                 self.games_progress = None;
                 self.games_busy = false;
                 self.notifications.push(match res {
-                    Ok(msg) => Notification::success(msg),
+                    Ok(Outcome::Installed(msg)) => Notification::success(msg),
+                    Ok(Outcome::Choose(slug)) => {
+                        self.gamebrew.choice = Some(slug);
+                        Notification::info(
+                            "This download has a .3dsx and a .cia, pick one".to_owned(),
+                        )
+                    }
                     Err(e) => Notification::error(e),
                 });
                 self.refresh_games_task()

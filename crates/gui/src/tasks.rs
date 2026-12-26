@@ -12,7 +12,7 @@ use backup_core::{
     cfw::{self, Method, Model, SystemVersion},
     config::{Config, contents::ConversionFormat},
     drive_info::DriveInfoState,
-    gamebrew::{self, Entry},
+    gamebrew::{self, Entry, Format, Outcome},
 };
 use iced::Task;
 use smol::{
@@ -261,15 +261,23 @@ impl AppState {
     }
 
     pub fn install_theme_task(&mut self, theme: backup_core::themes::Theme) -> Task<Message> {
-        let Some(mount_point) = self.config.mount_point() else {
+        let to_pc = self.config.themes_to_pc();
+        let Some(root) = self.download_root(to_pc) else {
             return Task::none();
         };
         self.themes.installing = true;
-        let mount_point = <Box<Path>>::from(mount_point);
 
         Task::perform(
             unblock(move || {
-                backup_core::themes::install(&mount_point, &theme).map_err(|e| format!("{e:#}"))
+                backup_core::themes::install(&root, &theme)
+                    .map(|msg| {
+                        if to_pc {
+                            format!("{msg}. Saved on this computer in {}", root.display())
+                        } else {
+                            msg
+                        }
+                    })
+                    .map_err(|e| format!("{e:#}"))
             }),
             Message::ThemeInstalled,
         )
@@ -460,26 +468,33 @@ impl AppState {
         task
     }
 
-    pub fn install_gamebrew_task(&mut self, entry: Entry) -> Task<Message> {
-        let Some(mount_point) = self.config.mount_point() else {
+    pub fn install_gamebrew_task(
+        &mut self,
+        entry: Entry,
+        format: Option<Format>,
+    ) -> Task<Message> {
+        let to_pc = self.config.homebrew_to_pc();
+        let Some(root) = self.download_root(to_pc) else {
             return Task::none();
         };
-        let mount_point = <Box<Path>>::from(mount_point);
+        let mount_point = root.into_boxed_path();
         // one SD card writer at a time
         if self.games_busy {
             return Task::none();
         }
         self.refresh_custom_install();
-        let direct = self.config.direct_cia_install() && self.custom_install.status.ready();
+        let direct =
+            !to_pc && self.config.direct_cia_install() && self.custom_install.status.ready();
         self.games_busy = true;
         self.gamebrew.installing = true;
+        self.gamebrew.choice = None;
         self.notifications
             .push(Notification::info(format!("Installing {}", entry.title)));
         let data_dir = self.data_dir;
 
         let (tx, rx) = unbounded();
         std::thread::spawn(move || {
-            let result = gamebrew::install(data_dir, &mount_point, &entry, &mut |cia| {
+            let result = gamebrew::install(data_dir, &mount_point, &entry, format, &mut |cia| {
                 if !direct {
                     return Ok(false);
                 }
@@ -494,11 +509,41 @@ impl AppState {
                 )?;
                 Ok(true)
             })
+            .map(|outcome| match outcome {
+                Outcome::Installed(msg) if to_pc => Outcome::Installed(format!(
+                    "{msg}. Saved on this computer in {}",
+                    mount_point.display()
+                )),
+                other => other,
+            })
             .map_err(|e| format!("{e:#}"));
             let _ = tx.try_send(Message::GamebrewInstalled(result));
         });
 
         Task::stream(rx)
+    }
+
+    pub fn repair_sd_task(&mut self) -> Task<Message> {
+        self.confirm_repair = false;
+        // never repair while something is writing to the card
+        if self.games_busy || self.themes.installing {
+            self.notifications
+                .push(Notification::error("Wait for the current task to finish"));
+            return Task::none();
+        }
+        let Some(sd) = self.config.mount_point() else {
+            return Task::none();
+        };
+        let sd = <Box<Path>>::from(sd);
+        self.games_busy = true;
+        self.notifications.push(Notification::info(
+            "Repairing the SD card, do not unplug it",
+        ));
+
+        Task::perform(
+            unblock(move || backup_core::repair::repair(&sd).map_err(|e| format!("{e:#}"))),
+            Message::SdRepaired,
+        )
     }
 
     pub fn refresh_games_task(&mut self) -> Task<Message> {

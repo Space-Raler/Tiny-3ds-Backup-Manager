@@ -42,6 +42,14 @@ pub fn update_config(config: &mut Config, message: ConfigMessage) -> Task<Config
             config.set_auto_convert(on);
             write(config)
         }
+        ConfigMessage::SetHomebrewToPc(on) => {
+            config.set_homebrew_to_pc(on);
+            write(config)
+        }
+        ConfigMessage::SetThemesToPc(on) => {
+            config.set_themes_to_pc(on);
+            write(config)
+        }
         ConfigMessage::SetConsoleModel(model) => {
             config.set_console_model(model);
             write(config)

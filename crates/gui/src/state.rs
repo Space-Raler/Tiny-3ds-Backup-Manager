@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::path::PathBuf;
 use crate::{
     message::Message,
     notifications::notification_list::NotificationList,
@@ -47,10 +48,28 @@ pub struct GamebrewState {
     /// by entry slug
     pub details: HashMap<String, Details>,
     pub installing: bool,
+    /// slug of the entry waiting for the user to pick .3dsx or .cia
+    pub choice: Option<String>,
     pub icons_task: Option<iced::task::Handle>,
 }
 
 pub const GAMEBREW_PAGE_SIZE: usize = 24;
+
+impl AppState {
+    /// Folder on this computer laid out like the SD card
+    pub fn pc_folder(&self) -> PathBuf {
+        self.data_dir.join("pc-downloads")
+    }
+
+    /// Where a download goes, `None` if it is set to the SD card and there is none
+    pub fn download_root(&self, to_pc: bool) -> Option<PathBuf> {
+        if to_pc {
+            Some(self.pc_folder())
+        } else {
+            self.config.mount_point().map(Path::to_path_buf)
+        }
+    }
+}
 
 impl GamebrewState {
     pub fn matching(&self) -> Vec<&Entry> {
@@ -90,6 +109,10 @@ pub struct CustomInstallState {
 }
 
 pub struct AppState {
+    /// step of the key dump guide in Settings, `None` when closed
+    pub key_guide_step: Option<usize>,
+    /// the repair warning is showing
+    pub confirm_repair: bool,
     pub config: Config,
     pub data_dir: &'static Path,
     pub notifications: NotificationList,
@@ -118,6 +141,8 @@ impl AppState {
                 .map(backup_core::custom_install::finalize_status);
 
             let state = Self {
+                key_guide_step: None,
+                confirm_repair: false,
                 data_dir,
                 config,
                 notifications: NotificationList::new(data_dir),

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
 // SPDX-License-Identifier: GPL-3.0-only
 
+use backup_core::gamebrew::{Format, Outcome};
 use crate::{config::message::ConfigMessage, ui::pages::Page};
 use backup_core::{
     cfw::{Method, Model, SystemVersion},
@@ -60,7 +61,12 @@ pub enum Message {
     SearchGamebrew(String),
     GamebrewPage(usize),
     GotGamebrewDetails(String, Details),
-    InstallGamebrew(Entry),
-    GamebrewInstalled(Result<String, String>),
+    InstallGamebrew(Entry, Option<Format>),
+    CancelGamebrewChoice,
+    KeyGuideStep(Option<usize>),
+    ConfirmRepair(bool),
+    RepairSd,
+    SdRepaired(Result<String, String>),
+    GamebrewInstalled(Result<Outcome, String>),
     FileDropped(PathBuf),
 }

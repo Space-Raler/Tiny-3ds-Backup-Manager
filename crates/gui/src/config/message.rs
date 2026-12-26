@@ -13,6 +13,8 @@ pub enum ConfigMessage {
     SetThemePreference(ThemePreference),
     SetConversionFormat(ConversionFormat),
     SetAutoConvert(bool),
+    SetHomebrewToPc(bool),
+    SetThemesToPc(bool),
     SetConsoleModel(Model),
     SetConsoleVersion(String),
     Write,

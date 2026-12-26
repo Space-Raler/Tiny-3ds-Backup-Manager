@@ -25,7 +25,8 @@ fn theme_row<'a>(state: &'a AppState, theme: &'a Theme) -> Element<'a, Message> 
     };
 
     let install = my_button().label("Install").icon(Icon::Download);
-    let install = if state.config.mount_point().is_some() && !state.themes.installing {
+    let has_target = state.config.themes_to_pc() || state.config.mount_point().is_some();
+    let install = if has_target && !state.themes.installing {
         install.on_press_with(|| Message::InstallTheme(theme.clone()))
     } else {
         install

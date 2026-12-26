@@ -140,4 +140,20 @@ impl Config {
     pub fn set_console_version(&mut self, value: impl Into<String>) {
         self.contents.console_version = value.into();
     }
+
+    pub fn homebrew_to_pc(&self) -> bool {
+        self.contents.homebrew_to_pc
+    }
+
+    pub fn set_homebrew_to_pc(&mut self, value: bool) {
+        self.contents.homebrew_to_pc = value;
+    }
+
+    pub fn themes_to_pc(&self) -> bool {
+        self.contents.themes_to_pc
+    }
+
+    pub fn set_themes_to_pc(&mut self, value: bool) {
+        self.contents.themes_to_pc = value;
+    }
 }
