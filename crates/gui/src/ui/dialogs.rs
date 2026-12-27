@@ -59,8 +59,8 @@ pub fn make_pick_mount_point_dialog_task(base: AsyncFileDialog) -> Task<Message>
 
 pub fn make_pick_3ds_games_dialog_task(base: AsyncFileDialog) -> Task<Message> {
     const FILTER: Filter<'static> = Filter {
-        name: "3DS game",
-        extensions: &["3ds", "cci", "cia", "3DS", "CCI", "CIA"],
+        name: "Game, app or archive",
+        extensions: &["3ds", "cci", "cia", "nds", "3DS", "CCI", "CIA", "NDS", "3dsx", "zip", "7z", "rar", "3DSX", "ZIP", "7Z", "RAR"],
     };
 
     Task::perform(

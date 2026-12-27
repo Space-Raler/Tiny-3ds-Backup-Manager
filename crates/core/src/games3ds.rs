@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Finds 3DS games on an SD card: installed titles and .3ds/.cci/.cia files.
+//! Finds games on an SD card: installed 3DS titles, .3ds/.cci/.cia files and
+//! .nds files.
 
-use crate::{config::contents::ConversionFormat, tools};
+use crate::{
+    config::contents::ConversionFormat,
+    icons::{self, Icon},
+    tools,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use std::{
     collections::HashMap,
@@ -27,11 +32,47 @@ pub struct Game3ds {
     pub named: bool,
 }
 
+impl Game3ds {
+    /// Matches part of the name or title ID, ignoring case
+    pub fn matches_search(&self, term: &str) -> bool {
+        let term = term.trim().to_lowercase();
+        self.name.to_lowercase().contains(&term)
+            || self
+                .title_id
+                .as_ref()
+                .is_some_and(|id| id.to_lowercase().contains(&term))
+    }
+}
+
+/// Deletes a DS game file from the card, and its save if asked. TWiLight Menu
+/// keeps saves beside the game or in a "saves" folder there.
+pub fn delete_ds(sd: &Path, game: &Path, delete_save: bool) -> Result<()> {
+    if extension(game) != "nds" || !game.starts_with(sd) {
+        bail!("only DS games on the SD card can be deleted here");
+    }
+    fs::remove_file(game).with_context(|| format!("could not delete {}", game.display()))?;
+    if delete_save && let (Some(dir), Some(name)) = (game.parent(), game.file_stem()) {
+        let mut file = name.to_os_string();
+        file.push(".sav");
+        for save in [dir.join(&file), dir.join("saves").join(&file)] {
+            if save.is_file() {
+                fs::remove_file(save)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// FAT32 can't hold a file of 4 GiB or more
 const MAX_FILE: u64 = u32::MAX as u64;
 
 fn destination(src: &Path, sd: &Path, ext: &str) -> Result<PathBuf> {
-    let folder = sd.join(if ext == "cia" { "cias" } else { "roms" });
+    let folder = sd.join(match ext {
+        "cia" => "cias",
+        "nds" => "roms/nds",
+        "3dsx" => "3ds",
+        _ => "roms",
+    });
     fs::create_dir_all(&folder)?;
     let stem = src.file_stem().context("The file has no name")?;
     let mut name = stem.to_os_string();
@@ -81,8 +122,8 @@ fn copy_with_progress(src: &Path, dest: &Path, progress: &mut dyn FnMut(u8)) -> 
 /// Copies one of your game files to the SD card
 pub fn add(src: &Path, sd: &Path, progress: &mut dyn FnMut(u8)) -> Result<String> {
     let ext = extension(src);
-    if !matches!(ext.as_str(), "3ds" | "cci" | "cia") {
-        bail!("Only .3ds, .cci and .cia files can be added");
+    if !matches!(ext.as_str(), "3ds" | "cci" | "cia" | "nds" | "3dsx") {
+        bail!("Only .3ds, .cci, .cia, .nds and .3dsx files can be added");
     }
     if fs::metadata(src)?.len() > MAX_FILE {
         bail!("The file is too big for a FAT32 SD card");
@@ -106,6 +147,38 @@ fn tool(name: &str) -> PathBuf {
 /// rom-converto. Makerom remains a fallback for decrypted files. `.3ds` and `.cci` are the same
 /// cartridge image container here, so changing between those extensions only
 /// copies the file.
+/// The hidden `.<name>.<random>.tmp` files rom-converto writes next to `output`
+fn scratch_files(output: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(name)) = (output.parent(), output.file_name()) else {
+        return Vec::new();
+    };
+    let prefix = format!(".{}.", name.to_string_lossy());
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(&prefix) && name.ends_with(".tmp")
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// How much the converter has written so far. It fills a scratch file and only
+/// renames it to `output` at the end.
+fn written_size(output: &Path) -> Option<u64> {
+    if let Ok(metadata) = fs::metadata(output) {
+        return Some(metadata.len());
+    }
+    scratch_files(output)
+        .iter()
+        // the path, not the entry: Windows listings lag behind a file being written
+        .filter_map(|path| fs::metadata(path).ok())
+        .map(|m| m.len())
+        .max()
+}
+
 fn run_converter(
     command: &mut Command,
     source_size: u64,
@@ -143,11 +216,10 @@ fn run_converter(
         match child.try_wait()? {
             Some(status) => break status,
             None => {
-                if let Ok(metadata) = std::fs::metadata(output_path) {
+                if let Some(written) = written_size(output_path) {
                     // Output size gives a useful estimate while the converter writes. Keep it
                     // below 100 because the only confirmed completion is a successful exit.
-                    let estimated = metadata
-                        .len()
+                    let estimated = written
                         .saturating_mul(100)
                         .checked_div(source_size.max(1))
                         .unwrap_or(0)
@@ -206,6 +278,11 @@ pub fn convert(
 
     // rom-converto supports CIA <-> CCI/3DS and produces an explicit output
     // path. Its output extension selects .cci versus .3ds.
+    // an interrupted run leaves these behind: they waste space on the card and
+    // would be mistaken for this run's progress
+    for leftover in scratch_files(&part) {
+        let _ = fs::remove_file(leftover);
+    }
     let source_size = fs::metadata(src)?.len();
     let mut rom_command = tools::command(tool("rom-converto"));
     rom_command.args(["ctr", "convert"]).arg(src).arg(&part);
@@ -278,6 +355,9 @@ pub fn scan(root: &Path) -> Vec<Game3ds> {
     for id0 in dirs(&root.join("Nintendo 3DS")) {
         for id1 in dirs(&id0) {
             for title in dirs(&id1.join("title/00040000")) {
+                if only_save(&title) {
+                    continue;
+                }
                 let low = file_name(&title).to_ascii_uppercase();
                 let id = format!("00040000{low}");
                 games.push(Game3ds {
@@ -324,8 +404,41 @@ fn title_names(root: &Path, games: &[Game3ds]) -> HashMap<String, String> {
     names
 }
 
+/// Icon of a game file, or of an installed title seen before
+pub fn icon(data_dir: &Path, game: &Game3ds) -> Option<Icon> {
+    let Some(path) = game.path.as_deref() else {
+        return icons::load(data_dir, game.title_id.as_deref()?);
+    };
+    match extension(path).as_str() {
+        "nds" => icons::from_nds(path),
+        "3ds" | "cci" => icons::from_cartridge(path),
+        "cia" => {
+            let (id, mut file, smdh) = cia_smdh(path)?;
+            let icon = icons::from_smdh(&read_at::<{ icons::SMDH_LEN }>(&mut file, smdh)?)?;
+            // the installed title can use it too
+            icons::save(data_dir, &id, &icon);
+            Some(icon)
+        }
+        _ => None,
+    }
+}
+
 /// Title ID and English name from a CIA's TMD and meta section
 fn cia_title(path: &Path) -> Option<(String, String)> {
+    let (id, mut file, smdh) = cia_smdh(path)?;
+    // Entry 1 is English: a short description of 0x80 bytes of UTF-16
+    let raw = read_at::<0x80>(&mut file, smdh + 8 + 0x200)?;
+    let units = raw
+        .as_chunks::<2>().0.iter()
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&u| u != 0)
+        .collect::<Vec<_>>();
+    let name = String::from_utf16_lossy(&units).trim().to_string();
+    (!name.is_empty()).then_some((id, name))
+}
+
+/// Title ID of a CIA and where its SMDH (icon and names) starts
+fn cia_smdh(path: &Path) -> Option<(String, File, u64)> {
     let align = |n: u64| n.checked_next_multiple_of(64);
     let mut file = File::open(path).ok()?;
     let header = read_at::<0x20>(&mut file, 0)?;
@@ -358,15 +471,12 @@ fn cia_title(path: &Path) -> Option<(String, String)> {
     if &read_at::<4>(&mut file, smdh)? != b"SMDH" {
         return None;
     }
-    // Entry 1 is English: a short description of 0x80 bytes of UTF-16
-    let raw = read_at::<0x80>(&mut file, smdh + 8 + 0x200)?;
-    let units = raw
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .take_while(|&u| u != 0)
-        .collect::<Vec<_>>();
-    let name = String::from_utf16_lossy(&units).trim().to_string();
-    (!name.is_empty()).then(|| (format!("{id:016X}"), name))
+    Some((format!("{id:016X}"), file, smdh))
+}
+
+/// What an uninstall that keeps the save leaves behind
+pub(crate) fn only_save(title: &Path) -> bool {
+    title.join("data").is_dir() && !title.join("content").is_dir()
 }
 
 fn dirs(path: &Path) -> Vec<PathBuf> {
@@ -420,6 +530,7 @@ fn files(dir: &Path, depth: u8, games: &mut Vec<Game3ds>) {
                 |code| format!("Cartridge image, {code}"),
             ),
             "cia" => "CIA file, installable".to_string(),
+            "nds" => "Nintendo DS game".to_string(),
             _ => continue,
         };
         games.push(Game3ds {
@@ -457,6 +568,21 @@ fn product_code(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletes_a_ds_game_and_optionally_its_save() {
+        let card = tempfile::tempdir().unwrap();
+        let sd = card.path();
+        fs::create_dir_all(sd.join("saves")).unwrap();
+        for file in ["a.nds", "b.nds", "saves/a.sav", "saves/b.sav", "c.cia"] {
+            fs::write(sd.join(file), "x").unwrap();
+        }
+        delete_ds(sd, &sd.join("a.nds"), false).unwrap();
+        delete_ds(sd, &sd.join("b.nds"), true).unwrap();
+        assert!(!sd.join("a.nds").exists() && sd.join("saves/a.sav").exists());
+        assert!(!sd.join("b.nds").exists() && !sd.join("saves/b.sav").exists());
+        assert!(delete_ds(sd, &sd.join("c.cia"), true).is_err());
+    }
 
     #[test]
     fn names_installed_titles() {
@@ -515,6 +641,24 @@ mod tests {
     }
 
     #[test]
+    fn copies_ds_games_to_roms_nds() {
+        let pc = tempfile::tempdir().unwrap();
+        let card = tempfile::tempdir().unwrap();
+        let src = pc.path().join("Game.NDS");
+        fs::write(&src, [1; 8]).unwrap();
+
+        add(&src, card.path(), &mut |_| {}).unwrap();
+
+        assert_eq!(
+            fs::read(card.path().join("roms/nds/Game.nds")).unwrap(),
+            [1; 8]
+        );
+        let games = scan(card.path());
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].info, "Nintendo DS game");
+    }
+
+    #[test]
     fn finds_installed_and_files() {
         let root = std::env::temp_dir().join(format!("games3ds-{}", std::process::id()));
         let title = root.join("Nintendo 3DS/a/b/title/00040000/00055d00/content");
@@ -523,6 +667,9 @@ mod tests {
         fs::create_dir_all(root.join("cias")).unwrap();
         fs::write(root.join("cias/Test.cia"), [0; 4]).unwrap();
         fs::write(root.join("cias/._Test.cia"), [0; 4]).unwrap();
+
+        // uninstalled, save kept
+        fs::create_dir_all(root.join("Nintendo 3DS/a/b/title/00040000/00077f00/data")).unwrap();
 
         let games = scan(&root);
         fs::remove_dir_all(&root).unwrap();
@@ -536,5 +683,46 @@ mod tests {
         let found = HashMap::from([("0004000000055D00".to_string(), "Real name".to_string())]);
         apply_names(&mut games, &found);
         assert_eq!(games[0].name, "Real name");
+        assert!(games[0].matches_search(" real "));
+        assert!(games[0].matches_search("00055d"));
+        assert!(!games[1].matches_search("00055d"));
+        assert!(games[1].matches_search(""));
+    }
+}
+
+#[cfg(test)]
+mod converter_progress_tests {
+    use super::*;
+
+    #[test]
+    fn finds_only_this_outputs_scratch_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            ".game.part.cci.a1.tmp",
+            ".other.part.cci.a1.tmp",
+            "game.cci",
+        ] {
+            fs::write(dir.path().join(name), "x").unwrap();
+        }
+        assert_eq!(
+            scratch_files(&dir.path().join("game.part.cci")),
+            [dir.path().join(".game.part.cci.a1.tmp")]
+        );
+    }
+
+    /// rom-converto writes to a hidden scratch file and renames it when done
+    #[cfg(unix)]
+    #[test]
+    fn progress_moves_while_the_converter_uses_a_scratch_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("game.part.cci");
+        let mut command = Command::new("sh");
+        command.current_dir(dir.path()).args([
+            "-c",
+            "head -c 500 /dev/zero > .game.part.cci.a1B2.tmp; sleep 1; mv .game.part.cci.a1B2.tmp game.part.cci",
+        ]);
+        let mut seen = Vec::new();
+        run_converter(&mut command, 1000, &out, &mut |p| seen.push(p)).unwrap();
+        assert_eq!(seen, [0, 50]);
     }
 }

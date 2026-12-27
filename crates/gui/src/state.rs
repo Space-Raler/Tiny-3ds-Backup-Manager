@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::path::PathBuf;
 use crate::{
     message::Message,
     notifications::notification_list::NotificationList,
@@ -14,6 +13,7 @@ use backup_core::{
     gamebrew::{Details, Entry},
 };
 use iced::{Subscription, Task, Theme};
+use std::path::PathBuf;
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 #[derive(Default)]
@@ -102,6 +102,24 @@ pub struct ThemesState {
 }
 
 #[derive(Default)]
+pub struct BanksState {
+    pub list: Vec<backup_core::banks::Bank>,
+    pub new_name: String,
+    /// bank being renamed and the text typed so far
+    pub editing: Option<(u8, String)>,
+}
+
+/// What the backup settings are asking "are you sure?" about
+#[derive(Debug, Clone, Copy)]
+pub enum BackupQuestion {
+    Delete,
+    TurnOff,
+}
+
+/// Loaded icons, by title ID or file path
+pub type Icons = HashMap<String, (backup_core::icons::Icon, iced::widget::image::Handle)>;
+
+#[derive(Default)]
 pub struct CustomInstallState {
     pub status: backup_core::custom_install::Status,
     pub finalizer: Option<backup_core::custom_install::FinalizeStatus>,
@@ -113,12 +131,24 @@ pub struct AppState {
     pub key_guide_step: Option<usize>,
     /// the repair warning is showing
     pub confirm_repair: bool,
+    /// the Custom Install section in Settings is expanded
+    pub custom_install_open: bool,
+    /// archives waiting for a password
+    pub locked_archives: Vec<std::path::PathBuf>,
+    pub archive_password: String,
     pub config: Config,
     pub data_dir: &'static Path,
     pub notifications: NotificationList,
     pub drive: DriveInfoState,
     pub games3ds: Vec<backup_core::games3ds::Game3ds>,
+    pub icons: Icons,
+    pub banks: BanksState,
+    pub backup_question: Option<BackupQuestion>,
+    pub backup_count: usize,
+    /// game waiting for confirmation, and whether to delete its save
+    pub uninstall: Option<(String, bool)>,
     pub games_busy: bool,
+    pub games_search: String,
     pub sd_detection_pending: bool,
     /// names of installed titles read with the console's keys, by title ID
     pub title_names: HashMap<String, String>,
@@ -143,12 +173,21 @@ impl AppState {
             let state = Self {
                 key_guide_step: None,
                 confirm_repair: false,
+                custom_install_open: false,
+                locked_archives: Vec::new(),
+                archive_password: String::new(),
                 data_dir,
                 config,
                 notifications: NotificationList::new(data_dir),
                 drive: DriveInfoState::Loading,
                 games3ds: Vec::new(),
+                icons: HashMap::new(),
+                banks: BanksState::default(),
+                uninstall: None,
+                backup_question: None,
+                backup_count: 0,
                 games_busy: false,
+                games_search: String::new(),
                 sd_detection_pending: false,
                 title_names: HashMap::new(),
                 games_progress: None,

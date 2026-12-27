@@ -141,6 +141,22 @@ impl Config {
         self.contents.console_version = value.into();
     }
 
+    pub fn keep_backups(&self) -> bool {
+        self.contents.keep_backups
+    }
+
+    pub fn set_keep_backups(&mut self, value: bool) {
+        self.contents.keep_backups = value;
+    }
+
+    pub fn allow_uninstall(&self) -> bool {
+        self.contents.allow_uninstall
+    }
+
+    pub fn set_allow_uninstall(&mut self, value: bool) {
+        self.contents.allow_uninstall = value;
+    }
+
     pub fn homebrew_to_pc(&self) -> bool {
         self.contents.homebrew_to_pc
     }

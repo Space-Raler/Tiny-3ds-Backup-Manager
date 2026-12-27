@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::state::BackupQuestion;
 use crate::{
     config::{message::ConfigMessage, update::update_config},
     message::Message,
@@ -29,6 +30,110 @@ impl AppState {
             }
             Message::NoOp => Task::none(),
             Message::NavigateTo(page) => self.navigate_to_task(page),
+            Message::AskUninstall(id) => {
+                self.uninstall = id.map(|id| (id, false));
+                Task::none()
+            }
+            Message::UninstallSave(on) => {
+                if let Some((_, delete)) = &mut self.uninstall {
+                    *delete = on;
+                }
+                Task::none()
+            }
+            Message::Uninstall => self.uninstall_task(),
+            Message::AskBackups(question) => {
+                self.backup_question = question;
+                Task::none()
+            }
+            Message::ConfirmBackups => {
+                match self.backup_question.take() {
+                    // a running uninstall may still need its backup
+                    Some(_) if self.games_busy => self.notifications.push(Notification::info(
+                        "Wait for the current SD-card operation to finish",
+                    )),
+                    Some(BackupQuestion::Delete) => {
+                        self.notifications.push(
+                            match backup_core::backups::delete_all(self.data_dir) {
+                                Ok(n) => Notification::success(format!("Deleted {n} backup(s)")),
+                                Err(e) => Notification::error(format!("{e:#}")),
+                            },
+                        );
+                        self.backup_count = backup_core::backups::count(self.data_dir);
+                    }
+                    Some(BackupQuestion::TurnOff) => {
+                        self.config.set_keep_backups(false);
+                        return update_config(&mut self.config, ConfigMessage::SetKeepBackups(false))
+                            .map(Message::Config);
+                    }
+                    None => {}
+                }
+                Task::none()
+            }
+            Message::Uninstalled(res) => {
+                self.games_busy = false;
+                self.games_progress = None;
+                self.notifications.push(match res {
+                    Ok(msg) => Notification::success(msg),
+                    Err(e) => Notification::error(e),
+                });
+                self.refresh_games_task()
+            }
+            Message::SearchGames(term) => {
+                self.games_search = term;
+                Task::none()
+            }
+            Message::SwitchBank(number) => self.change_bank_task(|sd| {
+                backup_core::banks::switch(sd, number)?;
+                Ok("Switched banks. Eject the card safely before using it in the 3DS".into())
+            }),
+            Message::CreateBank(name) => {
+                self.banks.new_name.clear();
+                self.change_bank_task(|sd| {
+                    backup_core::banks::create(sd, &name)?;
+                    Ok(format!("Created the empty bank {name}. Start the 3DS with this card once before installing to it"))
+                })
+            }
+            Message::ToggleFavoriteBank(number) => {
+                if let Some(sd) = self.config.mount_point() {
+                    if let Err(e) = backup_core::banks::toggle_favorite(sd, number) {
+                        self.notifications
+                            .push(Notification::error(format!("{e:#}")));
+                    }
+                    self.refresh_banks();
+                }
+                Task::none()
+            }
+            Message::EditBank(number) => {
+                self.banks.editing = number.and_then(|n| {
+                    let bank = self.banks.list.iter().find(|b| b.number == n)?;
+                    Some((n, bank.name.clone()))
+                });
+                Task::none()
+            }
+            Message::BankNameChanged(name) => {
+                if let Some((_, text)) = &mut self.banks.editing {
+                    *text = name;
+                }
+                Task::none()
+            }
+            Message::SaveBankName => {
+                if let (Some(sd), Some((number, name))) =
+                    (self.config.mount_point(), self.banks.editing.clone())
+                {
+                    match backup_core::banks::rename(sd, number, &name) {
+                        Ok(()) => self.banks.editing = None,
+                        Err(e) => self
+                            .notifications
+                            .push(Notification::error(format!("{e:#}"))),
+                    }
+                    self.refresh_banks();
+                }
+                Task::none()
+            }
+            Message::NewBankNameChanged(name) => {
+                self.banks.new_name = name;
+                Task::none()
+            }
             Message::PickMountPoint => {
                 dialogs::init_file_dialog_task().then(dialogs::make_pick_mount_point_dialog_task)
             }
@@ -185,6 +290,52 @@ impl AppState {
                 }
                 Task::none()
             }
+            Message::ToggleCustomInstall => {
+                self.custom_install_open = !self.custom_install_open;
+                self.refresh_custom_install();
+                Task::none()
+            }
+            Message::CheckGames => self.check_games_task(),
+            Message::GamesChecked(res) => {
+                self.games_busy = false;
+                self.notifications.push(match res {
+                    Ok(msg) => Notification::info(msg),
+                    Err(e) => Notification::error(e),
+                });
+                Task::none()
+            }
+            Message::ArchiveLocked(path) => {
+                self.locked_archives.push(path);
+                Task::none()
+            }
+            Message::PasswordChanged(password) => {
+                self.archive_password = password;
+                Task::none()
+            }
+            Message::UnlockArchive => {
+                if self.games_busy || self.locked_archives.is_empty() {
+                    return Task::none();
+                }
+                let path = self.locked_archives.remove(0);
+                let password = std::mem::take(&mut self.archive_password);
+                self.add_games_with_password(vec![path], Some(password))
+            }
+            Message::SkipArchive => {
+                if !self.locked_archives.is_empty() {
+                    self.locked_archives.remove(0);
+                }
+                self.archive_password.clear();
+                Task::none()
+            }
+            Message::FixHomeMenu => self.fix_home_menu_task(),
+            Message::HomeMenuFixed(res) => {
+                self.games_busy = false;
+                self.notifications.push(match res {
+                    Ok(msg) => Notification::success(msg),
+                    Err(e) => Notification::error(e),
+                });
+                Task::none()
+            }
             Message::SetUpCustomInstall => self.set_up_custom_install_task(),
             Message::CustomInstallSetUp(res) => {
                 self.custom_install.setting_up = false;
@@ -295,6 +446,7 @@ impl AppState {
                     Ok(names) => {
                         self.title_names.extend(names);
                         backup_core::games3ds::apply_names(&mut self.games3ds, &self.title_names);
+                        self.load_icons();
                     }
                     Err(e) => self.notifications.push(Notification::error(e)),
                 }

@@ -8,10 +8,27 @@ A small desktop app that manages your 3DS SD card: games, custom firmware setup,
 ## Features
 
 ### Game title listing
-- Lists the games installed on your console and the `.3ds`, `.cci` and `.cia` files on the SD card, with their sizes.
+- Lists the games installed on your console and the `.3ds`, `.cci`, `.cia` and `.nds` files on the SD card, with their sizes.
+- Copies DS games (`.nds`) to `/roms/nds`.
+- Adds games and `.3dsx` apps from `.zip`, `.7z` and `.rar` files on your computer, including password-protected ones.
+- `.7z` files extract faster if [7-Zip](https://www.7-zip.org/) is installed (on Linux: `sudo apt install 7zip` or `p7zip-full`; on macOS: `brew install sevenzip`). `.rar` files need `unrar`, `unar` or `7z` installed.
 - Names installed games from matching `.cia` files, your own list, or the console itself once your key files are set up (see below).
 - Copies game files to the card with a progress percentage.
 - Settings can automatically find and remember a mounted 3DS SD card by its volume identity and 3DS folder IDs; the title bar shows used and total space.
+
+- Shows each game's icon beside its name. Installed titles need the key files; encrypted `.3ds`/`.cci` dumps get a letter tile.
+
+### Uninstalling games
+- Turn it on in Settings (needs Custom Install set up) to get a trash button on installed games.
+- Removes the game, update and DLC, and keeps the save unless you tick the box. The title database and save are backed up to the app's data folder first.
+
+- DS games have a trash button too, with the option to delete their save.
+- Settings > Backups deletes the automatic backups or stops keeping them.
+
+### Title banks
+- Keep several `Nintendo 3DS` folders on one card to go past the 300-title limit, each with its own games, saves and themes.
+- Uses the same layout as [3DSBank](https://github.com/RocketRobz/3DSBank), so you can also switch on the console.
+- Name banks, start one from a preset name, and pin favorites to the top.
 
 ### Easy custom firmware (CFW) setup
 - Checks whether the card already has CFW.
@@ -79,13 +96,15 @@ chmod +x Tiny3DSBackupManager-*.AppImage && ./Tiny3DSBackupManager-*.AppImage
 
 For the `.tar.gz`, unpack it and run `bin/tiny3dsbackupmanager`. The AppImage and `.tar.gz` need OpenSSL 3, and setting up custom-install needs Python's `venv` module.
 
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
 ## Building
 
 GitHub builds everything: see [`.github/workflows/build.yml`](.github/workflows/build.yml). Every push leaves the files on the run's page under **Actions**. To publish a release, push a version tag:
 
 ```sh
-git tag v6.3.1
-git push origin v6.3.1
+git tag v0.04
+git push origin v0.04
 ```
 
 To build on your own computer you need Rust (see `rust-version` in `Cargo.toml`), a C compiler, git and curl:

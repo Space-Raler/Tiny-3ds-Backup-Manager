@@ -7,7 +7,7 @@ use crate::{
     state::AppState,
     ui::{
         components::{notifications::notifications, sidebar::sidebar},
-        pages::{Page, about::about, cfw::cfw, gamebrew::gamebrew, games::games},
+        pages::{Page, about::about, banks::banks, cfw::cfw, gamebrew::gamebrew, games::games},
     },
 };
 use iced::{
@@ -21,6 +21,7 @@ pub fn view(state: &AppState) -> Element<'_, Message> {
             sidebar(state),
             container(match state.current_page {
                 Page::Games => games(state),
+                Page::Banks => banks(state),
                 Page::Settings => settings(state),
                 Page::About => about(state),
                 Page::Cfw => cfw(state),

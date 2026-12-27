@@ -33,10 +33,21 @@ fn is_hex_id(value: &str, length: usize) -> bool {
     value.len() == length && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Looks at the active folder and the stored title banks, so switching banks
+/// doesn't make the card look like another one
 fn console_marker(root: &Path) -> Option<String> {
-    let nintendo = root.join("Nintendo 3DS");
+    let banks = (0..crate::banks::MAX_BANKS).map(|n| root.join(format!("3DSBank/Slot{n}")));
     let mut pairs = Vec::new();
-    for id0 in fs::read_dir(nintendo).ok()?.flatten() {
+    for folder in std::iter::once(root.join("Nintendo 3DS")).chain(banks) {
+        console_pairs(&folder, &mut pairs);
+    }
+    pairs.sort_unstable();
+    pairs.dedup();
+    (!pairs.is_empty()).then(|| pairs.join(","))
+}
+
+fn console_pairs(nintendo: &Path, pairs: &mut Vec<String>) {
+    for id0 in fs::read_dir(nintendo).into_iter().flatten().flatten() {
         if !id0.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
@@ -44,7 +55,7 @@ fn console_marker(root: &Path) -> Option<String> {
         if !is_hex_id(&id0_name, 32) {
             continue;
         }
-        for id1 in fs::read_dir(id0.path()).ok()?.flatten() {
+        for id1 in fs::read_dir(id0.path()).into_iter().flatten().flatten() {
             if !id1.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
@@ -58,11 +69,6 @@ fn console_marker(root: &Path) -> Option<String> {
             }
         }
     }
-    if pairs.is_empty() {
-        return None;
-    }
-    pairs.sort_unstable();
-    Some(pairs.join(","))
 }
 
 #[cfg(target_os = "linux")]

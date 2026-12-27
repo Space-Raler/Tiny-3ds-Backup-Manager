@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use backup_core::gamebrew::{Format, Outcome};
 use crate::{config::message::ConfigMessage, ui::pages::Page};
+use backup_core::gamebrew::{Format, Outcome};
 use backup_core::{
     cfw::{Method, Model, SystemVersion},
     config::Config,
@@ -17,6 +17,22 @@ pub enum Message {
 
     NoOp,
     NavigateTo(Page),
+    SwitchBank(u8),
+    CreateBank(String),
+    ToggleFavoriteBank(u8),
+    /// bank being renamed, `None` to cancel
+    EditBank(Option<u8>),
+    BankNameChanged(String),
+    SaveBankName,
+    SearchGames(String),
+    AskBackups(Option<crate::state::BackupQuestion>),
+    ConfirmBackups,
+    /// game to confirm, `None` to cancel
+    AskUninstall(Option<String>),
+    UninstallSave(bool),
+    Uninstall,
+    Uninstalled(Result<String, String>),
+    NewBankNameChanged(String),
     PickMountPoint,
     MountPointPicked(PathBuf),
     AutoDetectSd,
@@ -51,6 +67,15 @@ pub enum Message {
     ThemeInstalled(Result<String, String>),
     ToggleInstalledThemes,
     SetUpCustomInstall,
+    ToggleCustomInstall,
+    CheckGames,
+    GamesChecked(Result<String, String>),
+    ArchiveLocked(PathBuf),
+    PasswordChanged(String),
+    UnlockArchive,
+    SkipArchive,
+    FixHomeMenu,
+    HomeMenuFixed(Result<String, String>),
     CustomInstallSetUp(Result<String, String>),
     OpenCustomInstallFolder,
     ToggleDirectInstall(bool),

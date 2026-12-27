@@ -25,6 +25,13 @@ pub fn sidebar(state: &AppState) -> Element<'_, Message> {
             tooltip::Position::Right
         ),
         tooltip(
+            my_sidebar_button(&[Icon::Layers])
+                .active(state.current_page == Page::Banks)
+                .on_press(Message::NavigateTo(Page::Banks)),
+            my_card("Title banks"),
+            tooltip::Position::Right
+        ),
+        tooltip(
             my_sidebar_button(&[Icon::Store])
                 .active(state.current_page == Page::Gamebrew)
                 .on_press(Message::NavigateTo(Page::Gamebrew)),

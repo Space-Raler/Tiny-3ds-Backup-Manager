@@ -21,6 +21,8 @@ pub(super) struct ConfigContents {
     pub(super) console_version: String,
     pub(super) homebrew_to_pc: bool,
     pub(super) themes_to_pc: bool,
+    pub(super) keep_backups: bool,
+    pub(super) allow_uninstall: bool,
 }
 
 impl Default for ConfigContents {
@@ -38,6 +40,8 @@ impl Default for ConfigContents {
             console_version: String::new(),
             homebrew_to_pc: false,
             themes_to_pc: false,
+            keep_backups: true,
+            allow_uninstall: false,
         }
     }
 }

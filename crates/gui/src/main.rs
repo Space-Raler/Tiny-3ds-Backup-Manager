@@ -62,6 +62,9 @@ pub fn main() -> iced::Result {
         eprintln!("Could not unpack the converter tools: {e}");
     }
 
+    // can be gigabytes, so the window doesn't wait for it
+    std::thread::spawn(|| backup_core::archives::remove_leftovers(data_dir));
+
     if !is_gpu_valid() {
         unsafe {
             std::env::set_var("ICED_BACKEND", "tiny-skia");

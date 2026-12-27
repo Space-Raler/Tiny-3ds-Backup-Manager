@@ -306,7 +306,7 @@ pub fn install(
 ) -> Result<String> {
     let status = status(data_dir);
     if !status.ready() {
-        bail!("custom-install is not ready, see its box on the Games page");
+        bail!("custom-install is not ready, see Custom Install in Settings");
     }
     if !sd.join("Nintendo 3DS").is_dir() {
         bail!("there is no \"Nintendo 3DS\" folder, put the SD card in your 3DS once first");
@@ -339,6 +339,126 @@ pub fn install(
     ))
 }
 
+/// Re-registers the installed titles for the HOME Menu without touching their
+/// files. custom-install-finalize has to be run on the console afterwards.
+pub fn fix_home_menu(data_dir: &Path, sd: &Path, keep_backup: bool) -> Result<String> {
+    if !status(data_dir).ready() {
+        bail!("custom-install is not ready, see Custom Install in Settings");
+    }
+    if !sd.join("Nintendo 3DS").is_dir() {
+        bail!("there is no \"Nintendo 3DS\" folder on this card");
+    }
+    // Linux switches a damaged card to read-only, find out before doing anything
+    NamedTempFile::new_in(sd).context(
+        "the SD card is read-only. Check its lock switch, or repair the card, then try again",
+    )?;
+    let dir = folder(data_dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let backup = dir.join(format!("title.db.backup-{stamp}"));
+    let mut command = tools::command(python(&dir));
+    command
+        .current_dir(&dir)
+        .args(["-I", "-X", "utf8", "-c", include_str!("fix_home.py")])
+        .arg(dir.join("boot9.bin"))
+        .arg(dir.join("movable.sed"))
+        .arg(sd)
+        .arg(&backup)
+        .arg(save3ds(&dir).unwrap_or_default());
+    if dir.join("seeddb.bin").is_file() {
+        command.arg(dir.join("seeddb.bin"));
+    }
+    let output = command
+        .output()
+        .context("could not start the HOME Menu fix")?;
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let _ = fs::write(dir.join("last-home-fix.log"), errors.as_bytes());
+    if !output.status.success() {
+        let reason = explain(&errors).map_or_else(|| tail(&errors), str::to_owned);
+        bail!("could not fix the HOME Menu: {reason}");
+    }
+    let summary = String::from_utf8_lossy(&output.stdout);
+    let (done, skipped) = summary.trim().split_once(' ').unwrap_or(("?", "?"));
+    install_finalize(sd).context("titles were registered, but the finalizer is missing")?;
+    let message = format!(
+        "Re-registered {done} title(s), skipped {skipped}. Now run custom-install-finalize on the 3DS."
+    );
+    if !keep_backup && fs::remove_file(&backup).is_ok() {
+        return Ok(message);
+    }
+    Ok(format!("{message} title.db backup: {}", backup.display()))
+}
+
+/// Removes an installed game, its update and DLC from the SD card. The save
+/// stays on the card unless `delete_save`.
+pub fn uninstall(
+    data_dir: &Path,
+    sd: &Path,
+    title_id: &str,
+    delete_save: bool,
+    keep_backup: bool,
+) -> Result<String> {
+    if !status(data_dir).ready() {
+        bail!("custom-install is not ready, see Custom Install in Settings");
+    }
+    let low = title_id
+        .strip_prefix("00040000")
+        .filter(|low| low.len() == 8 && low.bytes().all(|b| b.is_ascii_hexdigit()))
+        .context("only installed games can be uninstalled")?;
+    NamedTempFile::new_in(sd).context("the SD card is read-only")?;
+    let dir = folder(data_dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
+    let backup = data_dir.join("uninstall-backups").join(format!("{title_id}-{stamp}"));
+    let output = tools::command(python(&dir))
+        .current_dir(&dir)
+        .args(["-I", "-X", "utf8", "-c", include_str!("uninstall.py")])
+        .arg(dir.join("boot9.bin"))
+        .arg(dir.join("movable.sed"))
+        .arg(sd)
+        .arg(low)
+        .arg(if delete_save { "1" } else { "0" })
+        .arg(&backup)
+        .arg(save3ds(&dir).unwrap_or_default())
+        .output()
+        .context("could not start the uninstall")?;
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let _ = fs::write(dir.join("last-uninstall.log"), errors.as_bytes());
+    if !output.status.success() {
+        let reason = explain(&errors).map_or_else(|| tail(&errors), str::to_owned);
+        bail!("could not uninstall: {reason}");
+    }
+    let saved = if delete_save { "The save was deleted." } else { "The save was kept." };
+    if !keep_backup && fs::remove_dir_all(&backup).is_ok() {
+        return Ok(format!("Uninstalled. {saved}"));
+    }
+    Ok(format!("Uninstalled. {saved} Backup: {}", backup.display()))
+}
+
+/// Hashes every installed game file. Changes nothing on the card.
+pub fn check_games(data_dir: &Path, sd: &Path) -> Result<String> {
+    if !status(data_dir).ready() {
+        bail!("custom-install is not ready, see Custom Install in Settings");
+    }
+    let dir = folder(data_dir);
+    let output = tools::command(python(&dir))
+        .current_dir(&dir)
+        .args(["-I", "-X", "utf8", "-c", include_str!("check_games.py")])
+        .arg(dir.join("boot9.bin"))
+        .arg(dir.join("movable.sed"))
+        .arg(sd.join("Nintendo 3DS"))
+        .output()
+        .context("could not start the game check")?;
+    if !output.status.success() {
+        let errors = String::from_utf8_lossy(&output.stderr);
+        let reason = explain(&errors).map_or_else(|| tail(&errors), str::to_owned);
+        bail!("could not check the games: {reason}");
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
 /// Reads the names of installed titles with the console's keys, by title ID.
 /// Empty when the keys or the tool are missing.
 pub fn title_names(data_dir: &Path, sd: &Path) -> Result<HashMap<String, String>> {
@@ -364,14 +484,32 @@ pub fn title_names(data_dir: &Path, sd: &Path) -> Result<HashMap<String, String>
         let reason = explain(&errors).map_or_else(|| tail(&errors), str::to_owned);
         bail!("could not read the title names: {reason}");
     }
-    Ok(parse_names(&String::from_utf8_lossy(&output.stdout)))
+    let output = String::from_utf8_lossy(&output.stdout);
+    for (id, icon) in parse_icons(&output) {
+        crate::icons::save(data_dir, id, &icon);
+    }
+    Ok(parse_names(&output))
+}
+
+fn parse_icons(output: &str) -> impl Iterator<Item = (&str, crate::icons::Icon)> {
+    output.lines().filter_map(|line| {
+        let mut parts = line.split('\t');
+        let (id, _, hex) = (parts.next()?, parts.next()?, parts.next()?.trim());
+        let smdh = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok())
+            .collect::<Option<Vec<_>>>()?;
+        Some((id, crate::icons::from_smdh(&smdh)?))
+    })
 }
 
 fn parse_names(output: &str) -> HashMap<String, String> {
     output
         .lines()
         .filter_map(|line| line.split_once('\t'))
-        .map(|(id, name)| (id.to_owned(), name.trim().to_owned()))
+        .map(|(id, rest)| {
+            let name = rest.split('\t').next().unwrap_or_default();
+            (id.to_owned(), name.trim().to_owned())
+        })
         .collect()
 }
 
@@ -425,6 +563,13 @@ mod tests {
         let names = parse_names("0004000000ABCD00\tMy Game\r\nnoise\n");
         assert_eq!(names.len(), 1);
         assert_eq!(names["0004000000ABCD00"], "My Game");
+
+        let mut smdh = vec![0; crate::icons::SMDH_LEN];
+        smdh[..4].copy_from_slice(b"SMDH");
+        let hex: String = smdh.iter().map(|b| format!("{b:02x}")).collect();
+        let line = format!("0004000000ABCD00\tMy Game\t{hex}\r\n");
+        assert_eq!(parse_names(&line)["0004000000ABCD00"], "My Game");
+        assert_eq!(parse_icons(&line).count(), 1);
     }
 
     #[test]

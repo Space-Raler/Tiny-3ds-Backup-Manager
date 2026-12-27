@@ -1,4 +1,4 @@
-# Prints "TITLEID<tab>name" for the titles installed on a 3DS SD card.
+# Prints "TITLEID<tab>name<tab>SMDH in hex" for the titles installed on a 3DS SD card.
 # Arguments: boot9.bin, movable.sed, the "Nintendo 3DS" folder, [seeddb.bin]
 # Only reads from the card.
 import sys
@@ -23,9 +23,15 @@ for id1 in sd.id1s:
         try:
             tmd = sorted(n for n in sd.listdir(content, id1=id1) if n.lower().endswith('.tmd'))[-1]
             with SDTitleReader(f'{content}/{tmd}', sdfs=sd, sd_id1=id1) as title:
-                name = title.contents[0].exefs.icon.get_app_title().short_desc
+                exefs = title.contents[0].exefs
+                name = exefs.icon.get_app_title().short_desc
+                try:
+                    with exefs.open('icon') as f:
+                        smdh = f.read().hex()
+                except Exception:
+                    smdh = ''
             name = ' '.join(name.split())
             if name:
-                print(f'00040000{low.upper()}\t{name}', flush=True)
+                print(f'00040000{low.upper()}\t{name}\t{smdh}', flush=True)
         except Exception as e:
             print(f'{low}: {type(e).__name__}: {e}', file=sys.stderr)

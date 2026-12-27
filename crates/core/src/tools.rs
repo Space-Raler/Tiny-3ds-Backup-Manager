@@ -79,6 +79,29 @@ pub fn find(name: &str) -> Option<PathBuf> {
     )
 }
 
+/// Where 7-Zip gets installed without being put on the PATH: its Windows
+/// installer never adds it, and Mac apps opened from Finder don't see Homebrew
+fn seven_zip_dirs() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+            .into_iter()
+            .filter_map(env::var_os)
+            .map(|dir| PathBuf::from(dir).join("7-Zip"))
+            .collect()
+    } else if cfg!(target_os = "macos") {
+        vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// An installed 7-Zip, under any of its names
+pub fn seven_zip() -> Option<PathBuf> {
+    ["7zz", "7z"]
+        .into_iter()
+        .find_map(|name| find(name).or_else(|| find_in(name, seven_zip_dirs())))
+}
+
 /// `Command::new` that doesn't flash a console window on Windows
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]

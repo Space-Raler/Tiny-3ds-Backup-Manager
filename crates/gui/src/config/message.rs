@@ -15,6 +15,8 @@ pub enum ConfigMessage {
     SetAutoConvert(bool),
     SetHomebrewToPc(bool),
     SetThemesToPc(bool),
+    SetKeepBackups(bool),
+    SetAllowUninstall(bool),
     SetConsoleModel(Model),
     SetConsoleVersion(String),
     Write,

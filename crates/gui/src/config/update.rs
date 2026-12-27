@@ -50,6 +50,14 @@ pub fn update_config(config: &mut Config, message: ConfigMessage) -> Task<Config
             config.set_themes_to_pc(on);
             write(config)
         }
+        ConfigMessage::SetKeepBackups(on) => {
+            config.set_keep_backups(on);
+            write(config)
+        }
+        ConfigMessage::SetAllowUninstall(on) => {
+            config.set_allow_uninstall(on);
+            write(config)
+        }
         ConfigMessage::SetConsoleModel(model) => {
             config.set_console_model(model);
             write(config)
