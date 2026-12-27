@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.04 (unreleased)
+## v0.04 - 2026-12-27
 
 ### Added
 - Title banks, compatible with 3DSBank
