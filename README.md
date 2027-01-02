@@ -7,10 +7,16 @@ A small desktop app that manages your 3DS SD card: games, custom firmware setup,
 
 ## Screenshots
 
-![Games list](screenshots/tiny3ds-games-screenshot.png)
-![Title banks](screenshots/tiny3ds-title-banks-screenshot.png)
-![Homebrew downloads](screenshots/tiny3ds-homebrew-screenshot.png)
-![Themes](screenshots/tiny3ds-themes-screenshot.png)
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="screenshots/tiny3ds-games-screenshot.png" alt="Games list"><br><sub>Games list</sub></td>
+    <td width="50%" align="center"><img src="screenshots/tiny3ds-title-banks-screenshot.png" alt="Title banks"><br><sub>Title banks</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="screenshots/tiny3ds-homebrew-screenshot.png" alt="Homebrew downloads"><br><sub>Homebrew downloads</sub></td>
+    <td width="50%" align="center"><img src="screenshots/tiny3ds-themes-screenshot.png" alt="Themes"><br><sub>Themes</sub></td>
+  </tr>
+</table>
 
 ## Features
 
